@@ -21,6 +21,9 @@ export function spawn(w, save) {
     dz: 0,
     step: 0,
     bob: 0,
+    sway: 0,
+    nod: 0,
+    inertia: 0,
     ground: 0,
     open: 0,
     done: w.goals.map(() => false),
@@ -30,6 +33,15 @@ export function spawn(w, save) {
   }
   if (save) Object.assign(p, save)
   p.open = +clear(w, p)
+  if (save) {
+    // A previous release may have placed the save inside a new locker or ladder.
+    const here = w.rooms['' + Math.round(p.x / S) + Math.round(p.z / S)]
+    if (here && w.blocks.some((b) => !b.gate && Math.abs(p.x - b.x) <= b.w && Math.abs(p.z - b.z) <= b.l)) {
+      p.x = here.x
+      p.z = here.z
+    }
+    slide(w, p, 0, 0)
+  }
   p.ground = floorAt(w, p)
   p.y = 1.59 + p.ground
   return p
@@ -39,7 +51,16 @@ export function checkpoint(w, p) {
   return { index: w.index, x, z, yaw, pitch, done, turns, elapsed, distance }
 }
 export function floorAt(w, p) {
-  return Math.abs(w.ex - p.x) < 1.4 ? clamp((w.bottom - p.z) / RUN, 0, N) * STEP : 0
+  if (w.index !== 5 && Math.abs(w.ex - p.x) < 1.4 && p.z < w.bottom)
+    return w.base + clamp((w.bottom - p.z) / RUN, 0, N) * STEP
+  if (w.index !== 2) return 0
+  for (const s of w.ramps) {
+    const x = p.x - s.cx,
+      z = p.z - s.cz
+    const t = x * s.dx + z * s.dz
+    if (Math.abs(t) < 0.36 && Math.abs(x * s.dz - z * s.dx) < s.a) return 0.32 * (0.5 + t / 0.72)
+  }
+  return w.rooms['' + Math.round(p.x / S) + Math.round(p.z / S)]?.y || 0
 }
 export function target(w, p) {
   const vx = -Math.sin(p.yaw),
@@ -58,7 +79,7 @@ export function act(w, p, i) {
   if (i < 0 || i >= p.done.length || p.done[i]) return ''
   if (w.index === 2 && i !== p.done.indexOf(false))
     return 'Listen for ' + bells[p.done.indexOf(false)] + ' first.'
-  if (w.index === 4 && ++p.turns[i] % 4) return 'Turn the rays toward the sky.'
+  if (w.index === 4 && ++p.turns[i] % 4) return 'Put the sky above the hills.'
   p.done[i] = true
   if (clear(w, p)) return 'The stairwell is open.'
   return [
@@ -66,24 +87,40 @@ export function act(w, p, i) {
     '',
     'Next, ' + bells[i + 1] + '.',
     'One breaker remains.',
-    p.done.filter(Boolean).length + ' of 3 suns aligned.',
+    p.done.filter(Boolean).length + ' of 3 landscapes upright.',
   ][w.index]
 }
-export function slide(w, p, dx, dz) {
+export function slide(w, p, dx, dz, extent = radius) {
   p.x += dx
   p.z += dz
   for (const b of w.blocks) {
     if (b.gate && p.open > 0.76) continue
     const x = p.x - b.x,
       z = p.z - b.z
-    if (Math.abs(x) > b.w + radius || Math.abs(z) > b.l + radius) continue
+    if (Math.abs(x) > b.w + extent || Math.abs(z) > b.l + extent) continue
     const a = x - clamp(x, -b.w, b.w),
       c = z - clamp(z, -b.l, b.l)
     const len = Math.hypot(a, c)
-    if (len >= radius || !len) continue
-    p.x += a * (radius / len - 1)
-    p.z += c * (radius / len - 1)
+    if (len >= extent || !len) continue
+    p.x += a * (extent / len - 1)
+    p.z += c * (extent / len - 1)
   }
+}
+// The same world-space growth function drives tile exposure, stems and foot sounds.
+export function growth(x, z) {
+  return (
+    Math.sin(x * 0.88 + Math.sin(z * 1.11) * 1.32) +
+    0.82 * Math.cos(0.82 * z - 0.52 * x) +
+    0.47 * Math.sin(z * 1.8 + x * 1.69) +
+    0.19 * Math.sin(4.5 * x - 3.85 * z)
+  )
+}
+export function underfoot(w, p, level) {
+  if (p.z < w.bottom && w.index === 5) return 'stone'
+  if (level > floorAt(w, p) + 0.018) return 'pool'
+  if (p.z < w.bottom) return 'stone'
+  if (w.index > 3 || (w.index === 3 && growth(p.x, p.z) > 0.66)) return 'grass'
+  return 'stone'
 }
 export function tick(w, p, keys, dt, motion, step) {
   const strafe = Number(keys.has('KeyD')) - Number(keys.has('KeyA'))
@@ -97,11 +134,13 @@ export function tick(w, p, keys, dt, motion, step) {
   )
   const sprint = keys.has('ShiftLeft') || keys.has('ShiftRight')
   const level = w.index === 0 ? w.f.water - 0.087 * (Number(p.done[0]) + Number(p.done[1])) : w.f.water
-  const speed = ((sprint ? 3.08 : 1.89) * (1 - 0.32 * level)) / Math.max(1, Math.hypot(strafe, forward))
+  const depth = Math.max(0, level - p.ground)
+  const speed = ((sprint ? 3.08 : 1.89) * (1 - 0.32 * depth)) / Math.max(1, Math.hypot(strafe, forward))
   const sn = Math.sin(p.yaw),
     cs = Math.cos(p.yaw)
-  p.dx = approach(p.dx, (cs * strafe - sn * forward) * speed, 15, dt)
-  p.dz = approach(p.dz, (-sn * strafe - cs * forward) * speed, 15, dt)
+  const accel = forward || strafe ? 11.2 - 3 * depth : 16
+  p.dx = approach(p.dx, (cs * strafe - sn * forward) * speed, accel, dt)
+  p.dz = approach(p.dz, (-sn * strafe - cs * forward) * speed, accel, dt)
   const a = p.x,
     b = p.z
   slide(w, p, p.dx * dt, p.dz * dt)
@@ -109,18 +148,28 @@ export function tick(w, p, keys, dt, motion, step) {
   p.distance += travel
   p.elapsed += dt
   const last = p.step
-  p.step += travel / (sprint ? 0.94 : 0.755)
-  if (Math.floor(last) !== Math.floor(p.step)) {
-    const cell = w.rooms['' + Math.round(p.x / S) + Math.round(p.z / S)]
-    step?.(level > p.ground + 0.04 ? 'pool' : cell && w.faces[cell.floor].m === 4 ? 'grass' : 'stone')
-  }
-  p.ground = approach(p.ground, floorAt(w, p), 22, dt)
-  p.bob = approach(p.bob, Math.min(1, travel / (1.65 * dt)), 13, dt)
-  p.y =
-    1.59 +
-    p.ground +
-    motion * (Math.sin(p.step * Math.PI * 2) * 0.024 * p.bob + 0.003 * Math.sin(p.elapsed * 2.35))
-  p.roll = motion * (-0.011 * strafe + 0.006 * Math.sin(Math.PI * p.step)) * p.bob
+  const pace = travel / dt,
+    side = ((p.x - a) * cs - (p.z - b) * sn) / dt
+  const stairs = p.z < w.bottom && w.index !== 5
+  p.step += travel / (stairs ? 0.635 : 0.79 + 0.15 * clamp((pace - 1.8) * 0.83, 0, 1) - depth * 0.12)
+  if (Math.floor(last) !== Math.floor(p.step)) step?.(underfoot(w, p, level))
+  p.ground = approach(p.ground, floorAt(w, p), stairs ? 15 : 19, dt)
+  // Two support phases per stride. The head settles shortly after each heel strike.
+  const phi = p.step * Math.PI,
+    contact = phi * 2 - 0.48
+  const lift = -0.017 * Math.cos(contact) - 0.0038 * Math.cos(2 * contact) + 0.0018 * Math.sin(phi)
+  p.bob = approach(p.bob, Math.min(1.33, pace / 1.82) * (1 - depth * 0.55), pace > 0.15 ? 10 : 14, dt)
+  const longitudinal = -((p.x - a) * sn + (p.z - b) * cs) / dt
+  p.inertia = approach(p.inertia, longitudinal, 6.6, dt)
+  p.nod = approach(
+    p.nod,
+    ((longitudinal - p.inertia) * -0.006 + Math.sin(contact) * 0.0024 * p.bob) * motion,
+    13,
+    dt,
+  )
+  p.sway = approach(p.sway, (Math.sin(phi - 0.38) * 0.022 * p.bob + 0.006 * side) * motion, 17, dt)
+  p.y = 1.59 + p.ground + motion * (p.bob * lift + 0.0027 * Math.sin(p.elapsed * 1.76) * (1 - 0.7 * p.bob))
+  p.roll = approach(p.roll, motion * (-0.0046 * side + 0.0041 * Math.sin(phi - 0.55) * p.bob), 10, dt)
   if (clear(w, p)) p.open = Math.min(1, p.open + dt * 0.88)
-  if (Math.abs(p.x - w.ex) < 1.4 && p.z < (w.index === 5 ? w.bottom + 0.76 : w.top - 0.22)) return 'exit'
+  if (Math.abs(p.x - w.ex) < 1.4 && p.z < (w.index === 5 ? w.bottom - 3.1 : w.landing - 0.015)) return 'exit'
 }

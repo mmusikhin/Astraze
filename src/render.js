@@ -35,7 +35,10 @@ const composite =
 uniform sampler2D frame,depthTex,refl,bloom;
 uniform mat4 rayMatrix;
 uniform vec3 eye;
-uniform vec4 rings[5];
+uniform vec4 rings[5], passage;
+uniform vec2 buoy;
+uniform sampler2D upstairs;
+uniform float dazzle;
 uniform float nearZ,farZ,exposure;
 uniform vec2 pixel;
 varying vec2 vUv;
@@ -76,7 +79,9 @@ vec3 pool(vec3 color,vec2 uv){
   float facing=clamp(dot(normal,-normalize(ray)),0.,1.);
   float F=.115+.84*pow(1.-facing,3.8);
   vec2 delta=wave*vec2(.055,.107)*amp/(1.+.11*t);
-  vec2 mr=vec2(uv.x,1.-uv.y)+delta;
+  float rimDist=length(q-buoy);
+  float nearRing=1.-smoothstep(.48,.84,rimDist);
+  vec2 mr=vec2(uv.x,1.-uv.y)+delta*(1.-nearRing*.88);
   vec3 reflection=texture2D(refl,clamp(mr,vec2(.003),vec2(.997))).rgb;
   vec2 refractUV=uv+delta*.41+vec2(0.,-.021/(1.+.1*t));
   if(depthAt(refractUV)<t)refractUV=uv;
@@ -86,7 +91,15 @@ vec3 pool(vec3 color,vec2 uv){
   vec3 scatter=level<.5?vec3(.001,.036,.034):vec3(.018,.19,.24);
   vec3 body=floorCol*trans+scatter*(1.-trans)*(.26+min(1.,length(floorCol)));
   body+=vec3(.06,.18,.19)*rip;
-  return mix(body,reflection,F)+reflection*.085;
+  vec3 surface=mix(body,reflection,F)+reflection*.085;
+  if(nearRing>0.){
+    float contact=abs(rimDist-.355);
+    float shadow=abs(length(q+vec2(.02,.04)-buoy)-.355);
+    surface*=1.-.56*(1.-smoothstep(.084,.245,shadow));
+    surface+=vec3(.11,.18,.17)*(1.-smoothstep(.002,.012,abs(contact-.112)));
+    surface+=reflection*(1.-smoothstep(.078,.158,contact))*.17;
+  }
+  return surface;
 }
 vec3 film(vec3 x){
   // Shoulder compression retains colour separation above middle grey.
@@ -117,7 +130,8 @@ void main(){
   }
   if(water>.01)c=pool(c,uv);
   vec3 light=glow(uv);
-  c+=light*.21;
+  c+=light*.225;
+  c+=dazzle*(.45+c*2.35+light*1.6)*vec3(1.,.945,.84);
   c*=exposure*(1.-.56*dot(center,center));
   c=film(c);
   c=pow(c,vec3(.467));
@@ -125,22 +139,32 @@ void main(){
   c+=vec3(.007,.009,.011);
   float dust=texture2D(grain,(gl_FragCoord.xy+floor(time*19.)*vec2(17.,31.))/256.).a;
   c+=(dust-.5)*.031;
-  gl_FragColor=vec4(c,1.);
+  if(passage.w>.5) {
+    vec3 ray=(rayMatrix*vec4(uv*2.-1.,1.,1.)).xyz-eye/farZ;
+    float t=(passage.z-eye.z)/min(-.0001,ray.z);
+    vec2 at=eye.xy+t*ray.xy-passage.xy;
+    if(ray.z<0. && t>0. && t<z+.003 && abs(at.x)<1.382 && at.y>=-.002 && at.y<2.945)
+      c=texture2D(upstairs,uv).rgb;
+  }
+  gl_FragColor=vec4(mix(c,vec3(1.),smoothstep(.24,1.,dazzle)),1.);
 }`
 export class View {
-  constructor(canvas) {
-    const r = (this.renderer = new T.WebGLRenderer({
-      canvas,
-      alpha: false,
-      antialias: false,
-      powerPreference: 'high-performance',
-    }))
+  constructor(canvas, sharedRenderer = null) {
+    const r = (this.renderer =
+      sharedRenderer ||
+      new T.WebGLRenderer({
+        canvas,
+        alpha: false,
+        antialias: false,
+        powerPreference: 'high-performance',
+      }))
     r.info.autoReset = false
     const hdr = r.extensions.has('EXT_color_buffer_float') ? T.HalfFloatType : T.UnsignedByteType
     const target = (depthBuffer = true) => new T.WebGLRenderTarget(1, 1, { depthBuffer, type: hdr })
     this.main = target()
     this.main.depthTexture = new T.DepthTexture(1, 1)
     this.ref = target()
+    this.preview = new T.WebGLRenderTarget(1, 1, { depthBuffer: false })
     this.glow = target(false)
     this.temp = target(false)
     this.cam = new T.PerspectiveCamera(69, 1, 0.04, 70)
@@ -163,6 +187,11 @@ export class View {
         mist: new T.Color(),
         pixel: new T.Vector2(),
         exposure: 1,
+        dazzle: 0,
+        buoy: new T.Vector2(-90, -90),
+        passage: new T.Vector4(),
+        upstairs: null,
+        fault: Array.from({ length: 6 }, () => new T.Vector3(-100, 0, -100)),
         nearZ: this.cam.near,
         farZ: this.cam.far,
         eye: this.cam.position,
@@ -193,9 +222,9 @@ export class View {
     this.vertical = filter(this.temp, new T.Vector2())
     this.scale = 1
     this.cursor = 0
-    this.resize()
+    this.resize(!!sharedRenderer)
   }
-  resize() {
+  resize(preview = false) {
     const w = innerWidth,
       h = innerHeight
     const ratio = Math.min(devicePixelRatio, 1.35, Math.sqrt(2350000 / (w * h))) * this.scale
@@ -203,7 +232,8 @@ export class View {
       b = Math.max(2, Math.round(h * ratio))
     this.cam.aspect = w / h
     this.cam.updateProjectionMatrix()
-    this.renderer.setSize(a, b, false)
+    if (!preview) this.renderer.setSize(a, b, false)
+    if (preview) this.preview.setSize(a, b)
     this.main.setSize(a, b)
     this.ref.setSize(Math.ceil(a * 0.56), Math.ceil(b * 0.56))
     this.glow.setSize(Math.ceil(a / 5), Math.ceil(b / 5))
@@ -212,31 +242,56 @@ export class View {
     this.vertical.material.uniforms.spread.value.set(0, 0.006)
     this.u.pixel.value.set(1 / a, 1 / b)
   }
-  async load(world) {
+  disposeScene() {
+    if (!this.scene) return
+    const materials = new Set()
+    this.scene.traverse((o) => {
+      if (o.isInstancedMesh) o.dispose()
+      o.geometry?.dispose()
+      if (o.material) materials.add(o.material)
+    })
+    for (const m of materials) {
+      m.map?.dispose()
+      m.dispose()
+    }
+    this.u.baked.value.dispose()
+    this.scene = null
+  }
+  dispose() {
+    this.disposeScene()
+    for (const pass of [this.highlights, this.horizontal, this.vertical, this.post]) {
+      pass.geometry.dispose()
+      pass.material.dispose()
+    }
+    for (const target of [this.main, this.ref, this.temp, this.glow, this.preview]) target.dispose()
+    this.u.grain.value.dispose()
+  }
+  async load(world, background = false) {
+    // Split scene construction across frames while the current floor remains playable.
+    let started = performance.now()
+    const budget = async () => {
+      if (!background || performance.now() - started < 3) return
+      await new Promise((resolve) => requestAnimationFrame(resolve))
+      started = performance.now()
+    }
     const { index, f } = world
     const light = await this.loader.loadAsync('./light/' + index + '.png')
     light.flipY = false
     light.minFilter = T.LinearFilter
     light.generateMipmaps = false
-    if (this.scene) {
-      const materials = new Set()
-      this.scene.traverse((o) => {
-        if (o.isInstancedMesh) o.dispose()
-        if (o.geometry) o.geometry.dispose()
-        if (o.material) materials.add(o.material)
-      })
-      for (const m of materials) {
-        m.map?.dispose()
-        m.dispose()
-      }
-      this.u.baked.value.dispose()
+    if (background) {
+      await light.image.decode()
+      await budget()
     }
+    this.disposeScene()
     const scene = (this.scene = new T.Scene())
     this.world = world
     const u = this.u
     u.baked.value = light
     u.water.value = f.water
     u.level.value = index
+    u.fault.value.forEach((v) => v.set(-100, 0, -100))
+    world.lights.filter((l) => l.flicker).forEach((l, i) => u.fault.value[i]?.fromArray(l.c))
     u.time.value = 0
     u.mist.value.fromArray(
       [
@@ -253,19 +308,109 @@ export class View {
     scene.background = u.mist.value
     scene.add(architecture(world, u))
     if (index >= 2 && index !== 3) scene.add(skyDome(u))
-    this.animation = decorate(scene, world, u)
-    this.plants = meadow(scene, world, u)
-    await this.renderer.compileAsync(scene, this.cam)
+    await budget()
+    this.animation = await decorate(scene, world, u, budget)
+    this.plants = await meadow(scene, world, u, budget)
+    if (background) {
+      const textures = new Set([light, u.grain.value])
+      scene.traverse((o) => {
+        if (o.material?.map) textures.add(o.material.map)
+      })
+      for (const map of textures) {
+        await budget()
+        this.renderer.initTexture(map)
+      }
+    }
+    await budget()
+    // Three compiles distinct programs for the linear HDR buffer and the output canvas.
+    const renderer = this.renderer,
+      previous = renderer.getRenderTarget()
+    renderer.setRenderTarget(this.main)
+    let compiled
+    try {
+      compiled = renderer.compileAsync(scene, this.cam)
+    } finally {
+      renderer.setRenderTarget(previous)
+    }
+    await compiled
+    if (background) {
+      // Allocate attachments ahead of the first frame that sees the landing.
+      for (const target of [this.main, this.ref, this.glow, this.temp, this.preview]) {
+        await budget()
+        this.renderer.initRenderTarget(target)
+      }
+      // Queue vertex buffers in small groups instead of uploading an entire floor
+      // at the first stair. Scissoring leaves only a single fragment to shade.
+      const meshes = []
+      scene.traverse((o) => {
+        if (o.isMesh || o.isPoints) meshes.push(o)
+      })
+      const visible = meshes.map((o) => o.visible)
+      const culled = meshes.map((o) => o.frustumCulled)
+      const camera = this.cam
+      this.main.scissorTest = true
+      this.main.scissor.set(0, 0, 1, 1)
+      for (let j = 0; j < meshes.length; j += 14) {
+        await budget()
+        const previous = renderer.getRenderTarget()
+        for (let i = 0; i < meshes.length; i++) {
+          meshes[i].visible = i >= j && i < j + 14
+          meshes[i].frustumCulled = false
+        }
+        try {
+          renderer.setRenderTarget(this.main)
+          renderer.render(scene, camera)
+        } finally {
+          renderer.setRenderTarget(previous)
+        }
+      }
+      this.main.scissorTest = false
+      this.main.scissor.set(0, 0, this.main.width, this.main.height)
+      meshes.forEach((mesh, i) => {
+        mesh.visible = visible[i]
+        mesh.frustumCulled = culled[i]
+      })
+    }
   }
   splash(x, z, size = 1) {
     this.u.rings.value[this.cursor++ % 5].set(x, z, this.u.time.value, size)
   }
-  draw(player, t, dt, menu) {
+  draw(player, t, dt, menu, next = null, preview = false) {
     const { renderer: r, cam, refCam: rc, world, scene, u } = this
     if (!world) return
     const { x, z, y, yaw, pitch, roll } = player
-    cam.position.set(x, y, z)
-    cam.rotation.set(pitch, yaw, roll, 'YXZ')
+    const sway = menu ? 0 : player.sway || 0
+    cam.position.set(x + Math.cos(yaw) * sway, y, z - Math.sin(yaw) * sway)
+    cam.rotation.set(pitch + (menu ? 0 : player.nod || 0), yaw, roll, 'YXZ')
+    u.dazzle.value =
+      world.index === 5
+        ? T.MathUtils.smoothstep(world.bottom - z, -0.82, 3.14) *
+          (1 - T.MathUtils.smoothstep(Math.abs(x - world.ex), 1.35, 2.1))
+        : 0
+    u.passage.value.w = 0
+    u.upstairs.value = null
+    if (next?.ready && z < world.bottom + 8 && Math.abs(x - world.ex) < 5 && Math.cos(yaw) > -0.55) {
+      // Render the actual next room with the same view ray, including its water and exposure.
+      const offset = world.base + 2.56
+      next.view.draw(
+        {
+          ...player,
+          x: next.p.x + x - world.ex,
+          z: next.p.z + 1.15 + z - world.landing,
+          y: y - offset,
+          done: next.p.done,
+          turns: next.p.turns,
+          open: 0,
+        },
+        t,
+        dt,
+        false,
+        null,
+        true,
+      )
+      u.passage.value.set(world.ex, offset, world.landing, 1)
+      u.upstairs.value = next.view.preview.texture
+    }
     if (menu) {
       cam.rotation.y += Math.sin(t * 0.12) * 0.026
       cam.position.y += Math.sin(t * 0.41) * 0.009
@@ -281,6 +426,7 @@ export class View {
       const power = 0.73 + Number(player.done[0]) * 0.19 + Number(player.done[1]) * 0.24
       u.exposure.value = T.MathUtils.damp(u.exposure.value, power, 4, dt)
     }
+    u.buoy.value.set(-90, -90)
     this.animation(player, t, dt)
     this.plants?.(player)
     r.info.reset()
@@ -309,7 +455,7 @@ export class View {
           v[2].fromArray(l.c)
         }
       }
-      rc.position.set(x, 2 * u.water.value - cam.position.y, z)
+      rc.position.set(cam.position.x, 2 * u.water.value - cam.position.y, cam.position.z)
       rc.rotation.set(-cam.rotation.x, cam.rotation.y, -cam.rotation.z, 'YXZ')
       rc.projectionMatrix.copy(cam.projectionMatrix)
       u.mirror.value = 1
@@ -325,7 +471,8 @@ export class View {
     r.render(this.horizontal, this.screen)
     r.setRenderTarget(this.glow)
     r.render(this.vertical, this.screen)
-    r.setRenderTarget(null)
+    r.setRenderTarget(preview ? this.preview : null)
     r.render(this.post, this.screen)
+    if (preview) r.setRenderTarget(null)
   }
 }

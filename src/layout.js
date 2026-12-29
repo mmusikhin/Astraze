@@ -12,7 +12,7 @@ export const floors = [
       '36-33-13-11-31-30-10-11 13-15-05-04-14 25-26-16-15 33-53-51-31 50-60-63-53 53-55-45-44-34 55-65-66-46 22-32-33 41-42 02-03-13',
     goals: ['05', '60'],
     task: 'Close both red valves.',
-    hint: 'Follow the red pipes. The stairwell is in the northeast.',
+    hint: 'Follow the copper pipes. The stairwell is in the northeast.',
     special: {
       36: 'arcade',
       35: 'arcade',
@@ -35,7 +35,7 @@ export const floors = [
     paths:
       '16-13-33-35-55-56-66-63-53-51-31-30-60-61 13-11-01-00-10 11-21-22-32-31 05-15-25-24-34 53-43-42 04-02-12 44-45-46-36 12-22 52-62 50-51',
     goals: ['66'],
-    task: 'Find the brass key inside a red swim ring.',
+    task: 'Find the brass key on the red life ring.',
     hint: 'Look for a red ring in the southeast. The locked stairs are in the northwest.',
     special: {
       16: 'lane',
@@ -104,7 +104,7 @@ export const floors = [
     paths:
       '36-33-13-15-05-06-26-24-44-45-65-62-42-40-20-22-02-00 11-12 42-32-33 01-11 40-60-61-51 54-52 35-45 56-55 04-03-13 30-31',
     goals: ['06', '60', '03'],
-    task: 'Turn the three framed suns until the rays point up.',
+    task: 'Turn the three gold frames until the landscapes are upright.',
     hint: 'Find the gold frames in the southwest, northeast and west. Climb the stairs in the northwest.',
     special: {
       36: 'court',

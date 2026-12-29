@@ -19,6 +19,8 @@ Use a WebGL 2 browser with hardware acceleration, a keyboard and a mouse. Select
 | H | Briefly show the next direction |
 | Esc | Pause and release the pointer |
 
+High is the default quality. Auto shows its current tier and resolution scale in Settings. You can turn Camera motion all the way down and still look around with the mouse.
+
 There is no timer. The walking route takes roughly 11½ minutes with the solutions known. Exploration time varies. The game saves locally at interactions, during play and on pause. Continue restores your position. A new game replaces that browser's saved run. Finishing clears the run and preserves preferences.
 
 ![The Cistern](docs/cistern.jpg)
@@ -40,16 +42,25 @@ npm run build
 npm run preview
 ```
 
+For a self-contained offline copy, run `npm run portable` and open `outputs/ASTRAZE.html` in a browser. Saves are local to the browser and location.
+
 Serve the contents of `dist/` over HTTP. Assets are relative to the game and can also be hosted under a subpath. No game server or external media endpoints are required.
 
 ## Rendering and sound
 
-- Three.js renders the architecture in metres. A custom offline ray tracer calculates area lighting, skylight shadows and diffuse bounces. One atlas loads per floor.
-- A reflected camera and the main depth buffer drive the water. Footsteps disturb its surface. Closing the sluice valves lowers the waterline.
-- Instanced blades, flower petals and branches share the floor lighting. Foliage density falls off with distance. Auto quality adjusts resolution according to recent frame intervals. Performance mode sets a fixed lower internal resolution.
-- The original ambient score, pool and garden soundscapes, and footstep recordings were made with Sound. Web Audio handles loop crossfades, filtering, room reverb, positional cues and mechanical effects. Sound starts after a user gesture.
+- Three.js renders the architecture in metres. A custom offline ray tracer calculates area lighting, skylight shadows and diffuse bounces. Each floor uses one atlas. The next floor is prepared during exploration and can be seen up the stairs. Crossing the landing preserves your view and walking speed.
+- A reflected camera and the main depth buffer drive the water. Footsteps disturb its surface. Closing the sluice valves lowers the waterline. Floating rings drift under contact. Raised tile decks break up the shallow baths.
+- Instanced blades, flower petals and branches share the floor lighting. Individual grass tufts fade with distance. The footprint of the changing room vegetation also determines whether you hear grass or tile. Auto quality adjusts resolution according to recent frame intervals. Performance mode sets a fixed lower internal resolution.
+- The original ambient score, pool and garden soundscapes, and footstep recordings were made with Sound. Web Audio handles loop crossfades, filtering, room reverb, positional cues and mechanical effects. Separate recordings cover wading, grass and dry tile. Sound starts after a user gesture.
 
 ![The Solar Gallery](docs/gallery.jpg)
+
+<details>
+<summary>Lane Eight puzzle detail</summary>
+
+![The brass key secured to a floating life ring](docs/key.jpg)
+
+</details>
 
 ## Changing levels
 

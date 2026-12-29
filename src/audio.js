@@ -1,4 +1,5 @@
 const sections = {
+  stone: [0, 0.3, 0.6, 0.9, 1.2],
   pool: [1.13, 2.4, 3.46, 4.46, 5.46, 6.47, 7.53, 8.52],
   grass: [0.18, 1.27, 2.4, 3.47, 4.58, 5.72, 6.82, 8.06],
 }
@@ -45,7 +46,7 @@ export class Acoustics {
     const noise = (this.noise = c.createBuffer(1, c.sampleRate * 2, c.sampleRate))
     const data = noise.getChannelData(0)
     for (let j = 0; j < data.length; j++) data[j] = rand()
-    for (const name of ['steps', 'pool', 'sun', 'grass', 'garden']) this.fetch(name)
+    for (const name of ['steps', 'pool', 'sun', 'grass', 'garden', 'tile']) this.fetch(name)
     c.resume()
   }
   async fetch(name) {
@@ -53,7 +54,7 @@ export class Acoustics {
     try {
       const data = await fetch('./' + name + '.ogg')
       const buffer = await c.decodeAudioData(await data.arrayBuffer())
-      if (name === 'steps' || name === 'grass') {
+      if (name === 'steps' || name === 'grass' || name === 'tile') {
         this.buffers[name] = buffer
         return
       }
@@ -88,9 +89,9 @@ export class Acoustics {
     const now = this.ctx.currentTime,
       i = this.level
     const amounts = {
-      pool: [0.61, 0.46, 0.39, 0.066, 0, 0],
-      garden: [0, 0, 0.045, 0.086, 0.36, 0.53],
-      sun: [0.11, 0.13, 0.16, 0.17, 0.22, 0.28],
+      pool: [0.61, 0.46, 0.23, 0.012, 0, 0],
+      garden: [0, 0, 0, 0, 0, 0.12],
+      sun: [0.11, 0.13, 0.16, 0.15, 0.157, 0.21],
     }
     this.master.gain.setTargetAtTime(this.volume, now, 0.04)
     this.send.gain.setTargetAtTime([0.68, 0.56, 0.47, 0.23, 0.28, 0.05][i], now, 0.41)
@@ -146,26 +147,22 @@ export class Acoustics {
     const c = this.ctx,
       water = type === 'pool',
       dry = type === 'stone'
-    const buf = this.buffers[water ? 'steps' : 'grass']
+    const buf = this.buffers[water ? 'steps' : dry ? 'tile' : 'grass']
     if (buf) {
-      const picks = sections[water ? 'pool' : 'grass']
+      const picks = sections[type]
       this.last = (this.last + 1 + Math.floor(Math.random() * (picks.length - 1))) % picks.length
       const s = c.createBufferSource()
       s.buffer = buf
       const t = c.currentTime,
-        duration = water ? 0.58 : dry ? 0.146 : 0.37
-      const g = gain(c, this.fx, water ? 0.58 : dry ? 0.37 : 0.5)
+        duration = water ? 0.58 : dry ? 0.29 : 0.37
+      const g = gain(c, this.fx, water ? 0.58 : dry ? 0.55 : 0.5)
       g.gain.setTargetAtTime(0, t + duration * 0.62, duration * 0.095)
-      s.playbackRate.value = (dry ? 0.84 : 1) + rand() * 0.16
+      s.playbackRate.value = (dry ? 0.945 : 1) + rand() * 0.113
       s.connect(g)
       s.start(t, picks[this.last])
       s.stop(t + duration)
     }
-    this.tone(138 + rand() * 22, water ? 0.049 : 0.117, 0.14, 0.032, 53)
-    if (dry) {
-      this.friction(1880, 0.12, 0.08, 0.011)
-      this.tone(302, 0.047, 0.085, 0.043, 194)
-    }
+    if (!dry) this.tone(138 + rand() * 22, water ? 0.049 : 0.08, 0.14, 0.032, 53)
   }
   action(index, i, ok, open) {
     if (index === 2) {

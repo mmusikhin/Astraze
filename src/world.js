@@ -22,7 +22,11 @@ export function makeWorld(index) {
     blocks = [],
     props = [],
     fields = [],
-    goals = []
+    goals = [],
+    ramps = []
+  // The reflecting baths occupy the low bays, with two tiled risers up to the promenade.
+  const pools = new Set('56 55 54 44 34 32 23 14 15 05 51 41 21 42 61'.split(' '))
+  for (const r of Object.values(rooms)) r.y = index === 2 && !pools.has(r.id) ? 0.32 : 0
   const wall = wet ? 0 : garden ? (roof ? 2 : 3) : 2,
     ground = wet ? 1 : garden ? 4 : 6
   const sky = roof
@@ -87,9 +91,10 @@ export function makeWorld(index) {
         [Math.cos(t), 0, Math.sin(t)],
         m,
       )
+      if (round)
+        faces.at(-1).corners = faces.at(-1).p.map(([px, , pz]) => [(px - x) / radius, 0, (pz - z) / radius])
     }
     block(x, z, 2 * r, 2 * r)
-    if (roof) props.push({ type: 'capital', x, z, h, r })
   }
   function portal(r, d) {
     const { id, x, z, kind, links } = r,
@@ -110,19 +115,46 @@ export function makeWorld(index) {
     if (!dest && !exit) {
       solid(-R, R)
       if (roof) slab(x + dx * (R - 0.07), z + dz * (R - 0.07), H, dx ? 0.14 : S, dx ? S : 0.14, 2)
+      if (index && id === f.start && d === 2) {
+        // This wall is only visible from inside. Its reverse opens onto the incoming landing.
+        faces[faces.length - (roof ? 2 : 1)].m = 7
+        return
+      }
       const isGoal = f.goals.indexOf(id)
       const target = isGoal >= 0 && r.fitting === d
       if (target) {
         const [gx, , gz] = loc(0, 0, -0.55)
         const offset = index === 1 ? 1.62 : 0
-        goals.push({ i: isGoal, x: gx - dx * offset, z: gz - dz * offset, d, id, dir: Math.atan2(-dx, -dz) })
-        if (index !== 1) block(gx, gz, 0.34, 0.34)
+        goals.push({
+          i: isGoal,
+          y: r.y,
+          x: gx - dx * offset,
+          z: gz - dz * offset,
+          d,
+          id,
+          dir: Math.atan2(-dx, -dz),
+        })
+        if (index !== 1) {
+          const width = [0.86, 0, 0.68, 0.68, 1.58][index]
+          const depth = [0.68, 0, 0.66, 0.57, 0.25][index]
+          const [cx, , cz] = loc(0, 0, -0.14 - depth / 2)
+          block(cx, cz, dx ? depth : width, dx ? width : depth)
+        }
       }
       const prop = (type, s = 0, offset = 0.17) => {
         const [px, , pz] = loc(s, 0, -offset)
-        props.push({ type, x: px, z: pz, d, id, dir: Math.atan2(-dx, -dz) })
+        props.push({ type, x: px, y: r.y, z: pz, d, id, dir: Math.atan2(-dx, -dz) })
       }
-      if (target || id === f.end) return
+      if (target || (kind === 'arcade' && d === 1)) return
+      if (id === f.end) {
+        if (!roof && d === 1) prop('story')
+        return
+      }
+      const tag = (Number(id) * 17 + d * 13 + index * 3) % 23
+      if (!roof && (tag < 4 || (id === f.start && d === 3 && index > 0))) {
+        prop(tag === 0 || tag === 1 ? 'mural' : 'story')
+        return
+      }
       if (roof) {
         if (rng() < 0.24 || r.links.filter(Boolean).length === 1) prop('exitSign', rng() - 0.5)
       } else if (!wet && index === 3) {
@@ -133,7 +165,13 @@ export function makeWorld(index) {
         } else if (rng() < 0.19) prop('notice')
       } else if (garden) {
         if (rng() < 0.39) prop('painting')
-      } else if (rng() < 0.115 && kind !== 'arcade') prop(rng() > 0.5 ? 'ladder' : 'mark')
+      } else if (rng() < 0.155 && kind !== 'arcade') {
+        if (rng() > 0.48 && !r.y) {
+          prop('ladder')
+          const [px, , pz] = loc(0, 0, -0.305)
+          block(px, pz, dx ? 0.35 : 0.68, dx ? 0.68 : 0.35)
+        } else prop('mark')
+      }
       return
     }
     const arcade = kind === 'arcade' || neighbor?.kind === 'arcade'
@@ -155,6 +193,19 @@ export function makeWorld(index) {
     if (dest) {
       const widths = (r.widths ??= [])
       widths[d] = a * 2
+    }
+    if (neighbor && neighbor.y > r.y) {
+      // Both vertical risers and the tread live on the lower side.
+      const [cx, , cz] = loc(0, 0, -0.18)
+      slab(cx, cz, 0.16, dx ? 0.36 : 2 * a, dx ? 2 * a : 0.36, 6)
+      for (let i = 0; i < 2; i++) {
+        const t = (i - 1) * 0.36,
+          y = i * 0.16
+        face([loc(-a, y, t), loc(a, y, t), loc(a, y + 0.16, t), loc(-a, y + 0.16, t)], n, 0)
+      }
+      for (const s of [-a, a])
+        face([loc(s, 0, -0.36), loc(s, 0, 0), loc(s, 0.16, 0), loc(s, 0.16, -0.36)], mul(u, Math.sign(s)), 0)
+      ramps.push({ cx, cz, dx, dz, a })
     }
     const arch = !exit && (arcade || index === 0 || index === 2 || (index === 4 && seed % 3 === 0))
     let shoulder = arch
@@ -187,6 +238,10 @@ export function makeWorld(index) {
             [loc(l, h), loc(b, k), loc(b, k, 0.14), loc(l, h, 0.14)],
             [u[0] * c, -Math.sin(((i + 0.5) * Math.PI) / pieces), u[2] * c],
           )
+          faces.at(-1).corners = [i + 1, i, i, i + 1].map((j) => {
+            const angle = (Math.PI * j) / pieces
+            return [-u[0] * Math.cos(angle), -Math.sin(angle), -u[2] * Math.cos(angle)]
+          })
         }
       }
     } else if (shoulder < H) {
@@ -229,28 +284,24 @@ export function makeWorld(index) {
     const { x, z, kind, id } = r,
       goal = f.goals.includes(id),
       end = id === f.end
-    const hasPlants = garden || (index === 3 && (kind === 'lobby' || id === '56' || end))
+    const hasPlants = garden || index === 3
     r.floor = faces.length
-    slab(x, z, 0, S, S, hasPlants ? 4 : ground)
+    slab(x, z, r.y, S, S, r.y ? 6 : ground)
     if (hasPlants) fields.push(r)
+    if (kind === 'court') {
+      if (index === 4 && Number(id) % 3 !== 1) r.tree = { x: -1.55, z: -1.45, species: 1 }
+      if (roof && Number(id) % 4 === 3) r.tree = { x: 1.55, z: -1.46, species: 0 }
+      if (r.tree) block(x + r.tree.x, z + r.tree.z, 0.19, 0.19)
+    }
     for (let i = 0; i < 4; i++) portal(r, i)
-    if (kind === 'atrium' || kind === 'court' || kind === 'well') {
+    if (wet && (kind === 'atrium' || kind === 'well')) {
       const round = kind !== 'atrium' || index === 2
       for (const a of [-1, 1])
         for (const b of [-1, 1]) {
-          pier(x + a * 2.22, z + b * 2.22, index === 0 ? 0.34 : 0.24, roof ? 5.4 : H, round)
+          pier(x + a * 2.22, z + b * 2.22, index === 0 ? 0.34 : 0.24, H, round)
         }
     }
-    if (roof) {
-      if (kind === 'court') {
-        for (let i = -2; i <= 2; i++) {
-          props.push({ type: 'beam', x: x + i * 1.25, z })
-          slab(x + i * 1.25, z, 5.51, 0.23, 6.1, 2, down)
-        }
-      }
-      if (rng() < 0.4) props.push({ type: 'bush', x: x + 2.55, z: z - 2.52 })
-      continue
-    }
+    if (roof) continue
     const hole = (index === 2 || garden) && (kind || goal || end || rng() < 0.28)
     if (hole) {
       const a = kind === 'court' ? 2.55 : kind === 'well' ? 1.5 : 1.97
@@ -260,14 +311,11 @@ export function makeWorld(index) {
         wallStrip([x - a, z + a * sign], [x + a, z + a * sign], H, H + 0.6, [0, 0, -sign])
         wallStrip([x + a * sign, z - a], [x + a * sign, z + a], H, H + 0.6, [-sign, 0, 0])
       }
-      for (let j = -1; j <= 1; j++) slab(x + j * a * 0.57, z, H + 0.18, 0.08, a * 2, wall, down)
-      slab(x, z, H + 0.19, a * 2, 0.09, wall, down)
-      props.push({ type: 'skylight', x, z, h: H, a })
     } else slab(x, z, H, S, S, index === 3 ? 5 : wall, down)
     const warm = [1, 0.77, 0.49],
       ice = [0.6, 0.84, 1],
       jade = [0.57, 1, 0.87]
-    if (index === 0 && kind === 'arcade') {
+    if (index === 0 && kind === 'arcade' && !r.links[1]) {
       const tint = id === '35' ? [1, 0.86, 0.54] : [0.71, 1, 0.91]
       lamp(
         [x + R - 0.22, 2.65, z],
@@ -306,37 +354,97 @@ export function makeWorld(index) {
           goal ? 35 : end ? 39 : dim ? 5 : index === 3 ? 9 : kind ? 22 : 14,
         )
     }
-    if (wet && !goal && !end && kind !== 'arcade' && (rng() < 0.15 || (id === f.start && index === 1))) {
+    if (!hole && !goal && !end && !kind && (Number(id) + 3 * index) % 7 === 2 && index < 4)
+      lights.at(-1).flicker = true
+    if (
+      wet &&
+      !r.y &&
+      !goal &&
+      !end &&
+      kind !== 'arcade' &&
+      (rng() < 0.15 || (id === f.start && index === 1))
+    ) {
       props.push({ type: 'ring', x: x + 1.24, z: z - 1.35, id })
     }
-    if (index === 3 && kind === 'lobby') props.push({ type: 'bush', x: x - 2.56, z: z - 2.4 })
   }
   const [ex, ez] = point(f.end),
     width = 1.38,
     bottom = ez - R,
     top = bottom - RUN * N
+  const base = rooms[f.end].y,
+    landing = top - 0.52
   block(ex, bottom, 2 * width, 0.25, true)
   if (!roof) {
-    const peak = H + 2.65
+    const peak = base + N * STEP + 2.94
     for (const sign of [-1, 1]) {
       const x = ex + sign * width
-      wallStrip([x, bottom], [x, top - 1.4], 0, peak, [-sign, 0, 0])
-      block(x + sign * 0.09, (bottom + top - 1.4) / 2, 0.18, bottom - top + 1.4)
+      wallStrip([x, bottom], [x, landing], 0, peak, [-sign, 0, 0])
+      block(x - sign * 0.04, (bottom + landing) / 2, 0.28, bottom - landing)
     }
-    slab(ex, (bottom + top - 1.4) / 2, peak, width * 2, bottom - top + 1.4, wall, down)
-    wallStrip([ex - width, top - 1.4], [ex + width, top - 1.4], 0, peak, [0, 0, 1])
+    slab(ex, (bottom + landing) / 2, peak, width * 2, bottom - landing, wall, down)
     wallStrip([ex - width, bottom], [ex + width, bottom], 3, peak, [0, 0, -1])
-    block(ex, top - 1.4, width * 2, 0.15)
     for (let i = 0; i < N; i++) {
       const z = bottom - i * RUN
-      wallStrip([ex - width, z], [ex + width, z], i * STEP, (i + 1) * STEP, [0, 0, 1], wet ? 0 : 2)
-      slab(ex, z - RUN / 2, (i + 1) * STEP, width * 2, RUN, wet ? 0 : 6)
+      wallStrip(
+        [ex - width, z],
+        [ex + width, z],
+        base + i * STEP,
+        base + (i + 1) * STEP,
+        [0, 0, 1],
+        wet ? 0 : 2,
+      )
+      slab(ex, z - RUN / 2, base + (i + 1) * STEP, width * 2, RUN, wet ? 0 : 6)
     }
-    slab(ex, top - 0.7, N * STEP, width * 2, 1.4, wet ? 0 : 6)
-    lamp([ex, 4.27, top - 1.31], [1.26, 0, 0], [0, 1.67, 0], [0, 0, 1], [1, 0.93, 0.73], 87, 'window')
+    slab(ex, top - 0.26, base + N * STEP, width * 2, 0.52, wet ? 0 : 6)
+    lamp(
+      [ex, peak - 0.11, top + 0.84],
+      [0.97, 0, 0],
+      [0, 0, 0.34],
+      down,
+      [1, 0.86, 0.65],
+      index === 0 ? 48 : 19,
+    )
+    lamp(
+      [ex, peak - 0.11, bottom - 1.6],
+      [0.81, 0, 0],
+      [0, 0, 0.23],
+      down,
+      [0.85, 0.89, 1],
+      index === 0 ? 31 : 12,
+    )
+  } else {
+    // An open threshold to a real garden, with room to walk past both door leaves.
+    for (const sign of [-1, 1]) block(ex + sign * 1.35, bottom - 2, 0.36, 4.2)
+    for (let i = -1; i <= 1; i++)
+      for (let j = 0; j < 2; j++) {
+        const x = ex + i * S,
+          z = bottom - (j + 0.5) * S
+        fields.push({ x, z, id: 'yard' + i + j, floor: faces.length, kind: 'yard' })
+        slab(x, z, 0, S, S, 4)
+      }
+    slab(ex, bottom - 23, -0.025, 80, 40, 4)
   }
   goals.sort((a, b) => a.i - b.i)
-  return { index, f, rooms, faces, lights, blocks, fields, goals, props, ex, bottom, top, axis, sky, sun }
+  return {
+    index,
+    f,
+    base,
+    landing,
+    ramps,
+    rooms,
+    faces,
+    lights,
+    blocks,
+    fields,
+    goals,
+    props,
+    ex,
+    bottom,
+    top,
+    axis,
+    sky,
+    sun,
+  }
 }
 
 // Allocate each patch a one-texel guard band. Keep this identical at bake and run time.

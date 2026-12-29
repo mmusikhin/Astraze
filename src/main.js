@@ -28,7 +28,7 @@ const prefs = {
   volume: 0.7,
   sense: 1,
   motion: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 1,
-  quality: 'auto',
+  quality: 'high',
   ...read(configKey),
 }
 let save = read(savedKey)
@@ -36,6 +36,7 @@ if (!floors[save?.index] || save.done?.length !== floors[save.index]?.goals.leng
 let w,
   p,
   view,
+  nextFloor,
   mode = 'home',
   returnTo = 'home',
   loading = true,
@@ -99,10 +100,21 @@ function sensitivities() {
   }
   sound.volume = prefs.volume
 }
+function autoLabel() {
+  const s = view.scale
+  const tier = s >= 0.95 ? 'High' : s >= 0.77 ? 'Balanced' : 'Performance'
+  el('quality').querySelector('[value="auto"]').textContent =
+    prefs.quality === 'auto' ? 'Auto · ' + tier + ' (' + Math.round(s * 100) + '%)' : 'Auto'
+}
 function resize() {
   if (!view) return
   view.scale = prefs.quality === 'low' ? 0.65 : 1
   view.resize()
+  if (nextFloor) {
+    nextFloor.view.scale = view.scale * 0.79
+    nextFloor.view.resize(true)
+  }
+  autoLabel()
   qualityTime = 0
   slowFrames = 0
   frames = 0
@@ -121,6 +133,7 @@ function adapt(dt) {
   if (next !== view.scale) {
     view.scale = next
     view.resize()
+    autoLabel()
   }
   qualityTime = 0
   frames = slowFrames = 0
@@ -196,10 +209,13 @@ function renderScene() {
       1 / 60,
       true,
     )
-  } else view.draw(p, worldTime, 1 / 60, false)
+  } else view.draw(p, worldTime, 1 / 60, false, nextFloor)
 }
 async function load(index, snapshot = null) {
   loading = true
+  const staged = nextFloor
+  nextFloor = null
+  if (staged) staged.promise.finally(() => staged.view.dispose())
   const world = makeWorld(index)
   await view.load(world)
   w = world
@@ -247,31 +263,83 @@ function resume() {
   capture()
   lastTime = 0
 }
+// Prepare the next room during exploration. The five interior thresholds
+// preserve the live camera, held keys, gait and velocity across the coordinate change.
+function stageFloor() {
+  if (nextFloor || w.index === 5) return
+  const world = makeWorld(w.index + 1)
+  const staged = (nextFloor = {
+    w: world,
+    p: spawn(world),
+    view: new View(canvas, view.renderer),
+    ready: false,
+  })
+  staged.view.scale = view.scale * 0.79
+  staged.view.resize(true)
+  staged.promise = staged.view
+    .load(world, true)
+    .then(() => {
+      staged.ready = true
+    })
+    .catch((e) => {
+      if (nextFloor === staged) error(e)
+    })
+}
 async function climb() {
   if (mode !== 'play') return
-  const end = w.index === 5
-  setMode('climb')
   chapterTime = noticeTime = controlTime = helpTime = 0
   el('prompt').textContent = ''
-  el('fade').style.transitionDuration = end ? '1.85s' : '.66s'
-  el('fade').style.opacity = 1
-  const travel = p.distance,
-    elapsed = p.elapsed
-  await sleep(end ? 2020 : 705)
-  if (end) {
+  if (w.index === 5) {
+    setMode('climb')
+    el('fade').style.transitionDuration = '.7s'
+    el('fade').style.opacity = 1
+    await sleep(1150)
     save = null
     write(savedKey, null)
     setMode('end')
-  } else {
-    await load(w.index + 1)
-    p.elapsed = elapsed
-    p.distance = travel
-    setMode('play')
-    chapter()
-    remember()
-    if ((!locked && !freeLook) || document.hidden || !document.hasFocus()) pause()
+    el('fade').style.opacity = 0
+    return
   }
-  el('fade').style.opacity = 0
+  stageFloor()
+  if (!nextFloor.ready) {
+    p.z = w.landing + 0.04
+    view.draw(p, worldTime, 1 / 60, false)
+    return
+  }
+  const old = view,
+    n = nextFloor
+  const { dx, dz, bob, sway, roll, nod, inertia, step, yaw, pitch, distance, elapsed } = p
+  Object.assign(n.p, {
+    x: n.p.x + p.x - w.ex,
+    z: n.p.z + 1.15 + p.z - w.landing,
+    y: p.y - w.base - 2.56,
+    dx,
+    dz,
+    bob,
+    sway,
+    roll,
+    nod,
+    inertia,
+    step,
+    yaw,
+    pitch,
+    distance,
+    elapsed,
+  })
+  w = n.w
+  p = n.p
+  view = n.view
+  nextFloor = null
+  view.scale = old.scale
+  view.resize()
+  view.preview.setSize(1, 1)
+  old.dispose()
+  sound.level = w.index
+  sound.mix()
+  nextCue = worldTime + 2
+  chapter()
+  remember()
+  renderScene()
 }
 function interact() {
   const item = target(w, p)
@@ -306,7 +374,7 @@ function hint() {
     direction +
     '  /  ' +
     (targets.length
-      ? ['Valve', 'Brass key', 'Bell', 'Breaker', 'Sun'][w.index]
+      ? ['Valve', 'Brass key', 'Bell', 'Breaker', 'Landscape'][w.index]
       : w.index === 5
         ? 'Exit'
         : 'Stairs')
@@ -383,11 +451,13 @@ function frame(now) {
   if (mode !== 'play') {
     if (mode === 'home' || mode === 'confirm' || (mode === 'options' && returnTo === 'home')) {
       worldTime += dt
+      if (!nextFloor && !save?.index && worldTime > 0.5) stageFloor()
       renderScene()
     }
     return
   }
   worldTime += dt
+  if (w.index < 5 && !nextFloor && (chapterTime < 2.8 || clear(w, p))) stageFloor()
   adapt(elapsed)
   const count = Math.ceil(dt * 90)
   for (let j = 0; j < count; j++) {
@@ -419,7 +489,7 @@ function frame(now) {
   el('notice').classList.toggle('show', noticeTime > 0)
   const prompt = target(w, p)?.text || ''
   if (el('prompt').textContent !== prompt) el('prompt').textContent = prompt
-  view.draw(p, worldTime, dt, false)
+  view.draw(p, worldTime, dt, false, nextFloor)
 }
 async function init() {
   view = new View(canvas)

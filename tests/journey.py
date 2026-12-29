@@ -28,11 +28,11 @@ with sync_playwright() as pw:
     const walk=async (x,z)=>{
       key('KeyW',true)
       for(let j=0;j<90;j++){
-        if(Math.hypot(p.x-x,p.z-z)<.31||inspection().mode!=='play')break
+        if(Math.hypot(p.x-x,p.z-z)<.18||inspection().mode!=='play'||inspection().w!==w)break
         turn(x,z);await frame()
       }
       key('KeyW',false)
-      if(Math.hypot(p.x-x,p.z-z)>.6&&inspection().mode==='play')throw Error('Stuck '+[w.index,p.x,p.z,x,z,p.yaw])
+      if(Math.hypot(p.x-x,p.z-z)>.6&&inspection().mode==='play'&&inspection().w===w)throw Error('Stuck '+[w.index,p.x,p.z,x,z,p.yaw])
     }
     if(kind==='go'){
       key('ShiftLeft',true)
@@ -45,6 +45,7 @@ with sync_playwright() as pw:
       await walk(x+(g.x-x)*.42,z+(g.z-z)*.42)
       turn(g.x,g.z)
     }
+    if(kind==='stairs')await walk(w.ex,w.index===5?w.bottom-.78:w.top+1.23)
     if(kind==='out')await walk(w.ex,w.top-1)
     for(let i=0;i<5;i++)await frame()
     return [w.index,p.distance,p.elapsed,inspection().mode,p.done]
@@ -71,6 +72,8 @@ with sync_playwright() as pw:
    page.evaluate('()=>document.dispatchEvent(new MouseEvent("mousemove",{movementX:Math.round(inspection().p.yaw/.0021)}))')
    page.wait_for_timeout(135)
    page.screenshot(path='.work/stair'+str(i)+'.png')
+   cmd('stairs')
+   page.screenshot(path='.work/landing'+str(i)+'.png')
    print(cmd('out'),flush=True)
   page.wait_for_function('inspection().mode==="end"')
   page.wait_for_timeout(1900)
