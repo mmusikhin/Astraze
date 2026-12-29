@@ -1,0 +1,67 @@
+# ASTRAZE
+
+![The flooded arcade in ASTRAZE](docs/title.jpg)
+
+A first-person escape game for desktop browsers. Wade through a submerged building, listen for clues and find a way up through six floors. Near the roof, wildflowers grow where the water used to be.
+
+[Open the hosted game](https://astraze.tiledpearl256.chatgpt.site/) · Owner access on ChatGPT Sites
+
+## Play
+
+Use a WebGL 2 browser with hardware acceleration, a keyboard and a mouse. Select **Begin** to capture the pointer and start audio. Headphones help locate nearby objects.
+
+| Control | Action |
+| --- | --- |
+| W A S D | Walk |
+| Mouse or arrows | Look around |
+| Shift | Run |
+| E | Interact with a nearby object |
+| H | Briefly show the next direction |
+| Esc | Pause and release the pointer |
+
+There is no timer. The walking route takes roughly 11½ minutes with the solutions known. Exploration time varies. The game saves locally at interactions, during play and on pause. Continue restores your position. A new game replaces that browser's saved run. Finishing clears the run and preserves preferences.
+
+![The Cistern](docs/cistern.jpg)
+
+## Run locally
+
+Use Node.js 24 and npm. The checked-in lightmaps and sound files are ready to use.
+
+```sh
+npm ci
+npm run dev
+```
+
+Open the local address printed by Vite. To test the static production build, run the following commands.
+
+```sh
+npm test
+npm run build
+npm run preview
+```
+
+Serve the contents of `dist/` over HTTP. Assets are relative to the game and can also be hosted under a subpath. No game server or external media endpoints are required.
+
+## Rendering and sound
+
+- Three.js renders the architecture in metres. A custom offline ray tracer calculates area lighting, skylight shadows and diffuse bounces. One atlas loads per floor.
+- A reflected camera and the main depth buffer drive the water. Footsteps disturb its surface. Closing the sluice valves lowers the waterline.
+- Instanced blades, flower petals and branches share the floor lighting. Foliage density falls off with distance. Auto quality adjusts resolution according to recent frame intervals. Performance mode sets a fixed lower internal resolution.
+- The original ambient score, pool and garden soundscapes, and footstep recordings were made with Sound. Web Audio handles loop crossfades, filtering, room reverb, positional cues and mechanical effects. Sound starts after a user gesture.
+
+![The Solar Gallery](docs/gallery.jpg)
+
+## Changing levels
+
+Read [AGENTS.md](AGENTS.md) first. Edit the graph in `src/layout.js` and the geometry in `src/world.js`. After changing static surfaces, light positions, atlas packing or baked materials, rebuild the affected lightmaps.
+
+```sh
+npm run bake
+npm run bake -- 1 4
+```
+
+The second command rebuilds only the second and fifth floors. Baking requires MSVC with the C++ desktop workload on Windows or g++ with OpenMP on Linux. Building or playing the checked-in game does not require C++.
+
+The Node tests check directed passages, matching doorway widths, collision boundaries, progression, stair routes, saved actions and atlas dimensions. The optional browser run uses Python with Playwright and its Chromium installation. With Vite running on port 5173, run `python tests/journey.py` from the project root. It accelerates the game clock and drives the real movement and interaction handlers. It is unsuitable for performance measurement.
+
+Three.js is distributed under the [MIT license](public/three-license.txt). All screenshots in this document come from the browser game.

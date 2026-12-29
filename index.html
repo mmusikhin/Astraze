@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <meta name="theme-color" content="#101e20">
+  <meta name="description" content="Find your way from the submerged halls to the roof garden in ASTRAZE, a first-person escape game.">
+  <link rel="icon" href="./star.svg">
+  <link rel="stylesheet" href="./src/style.css">
+  <title>ASTRAZE</title>
+</head>
+<body>
+  <canvas id="world" aria-label="ASTRAZE first-person game"></canvas>
+  <div id="veil"></div>
+  <main>
+    <section id="home">
+      <svg class="symbol" viewBox="0 0 124 48" aria-hidden="true"><use href="./star.svg#sigil"/></svg>
+      <h1>ASTRAZE</h1>
+      <nav>
+        <button id="enter" disabled>Loading</button>
+        <button id="new" hidden>New game</button>
+        <button class="settings">Settings</button>
+      </nav>
+    </section>
+    <section id="options" hidden>
+      <h2>Settings</h2>
+      <label>Volume<input type="range" id="volume" min="0" max="1" step=".01"></label>
+      <label>Sensitivity<input type="range" id="sense" min=".25" max="2.5" step=".05"></label>
+      <label>Camera motion<input type="range" id="motion" min="0" max="1" step=".05"></label>
+      <label>Quality<select id="quality"><option value="auto">Auto</option><option value="high">High</option><option value="low">Performance</option></select></label>
+      <button id="back">Back</button>
+    </section>
+    <section id="pause" hidden>
+      <h2>Paused</h2>
+      <p id="objective"></p>
+      <nav>
+        <button id="resume">Resume</button>
+        <button class="settings">Settings</button>
+        <button id="guide">Show hint</button>
+        <button id="quit">Main menu</button>
+      </nav>
+    </section>
+    <section id="confirm" hidden>
+      <h2>Start over?</h2>
+      <p>This will replace your saved game.</p>
+      <nav><button id="restart">New game</button><button id="cancel">Cancel</button></nav>
+    </section>
+    <div id="headphones"><svg viewBox="0 0 24 24"><path d="M3 16v-4a9 9 0 1 1 18 0v4M3 13h4v8H5a2 2 0 0 1-2-2zM21 13h-4v8h2a2 2 0 0 0 2-2z"/></svg>Headphones recommended</div>
+    <button id="full" aria-label="Full screen" title="Full screen"><svg viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></svg></button>
+  </main>
+  <div id="controls">W A S D &nbsp; Move &emsp; Mouse &nbsp; Look &emsp; Shift &nbsp; Run &emsp; E &nbsp; Interact &emsp; H &nbsp; Hint &emsp; Esc &nbsp; Pause</div>
+  <div id="chapter"></div><div id="notice" role="status"></div>
+  <div id="prompt"></div>
+  <div id="fade"></div>
+  <section id="end" hidden>
+    <h2>You found the exit.</h2>
+    <button id="again">Main menu</button>
+  </section>
+  <p id="error" hidden></p>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
