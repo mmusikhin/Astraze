@@ -1,11 +1,37 @@
 import * as T from 'three'
 import { architecture, noiseMap, skyDome, sharedGLSL } from './surface.js'
 import { decorate } from './props.js'
+import { materials, asset } from './materials.js'
+import { cross, waterline } from './play.js'
+import { visibleRooms } from './visibility.js'
 import { meadow } from './plants.js'
 
 const vert = `varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}`
+// Integrate sunlight into the bloom buffer's spare alpha channel at 1/5 scale.
 const bright = `
-uniform sampler2D frame;
+uniform sampler2D frame,depthTex,lampMap,grain;
+uniform mat4 rayMatrix;
+uniform vec3 eye;
+uniform float nearZ,farZ,level;
+float sunVolume(vec2 uv, float depth){
+  vec3 ray=(rayMatrix*vec4(uv*2.-1.,1.,1.)).xyz-eye/farZ;
+  float span=min(15.,depth*length(ray));
+  vec3 strideV=normalize(ray)*span/12.;
+  float seed=texture2D(grain,gl_FragCoord.xy/256.).a;
+  vec3 p=eye+strideV*seed;
+  float shaft=0.;
+  float height=level<3.?6.25:6.4;
+  for(int j=0;j<12;j++){
+    vec2 cell=floor(p.xz/6.4+.5);
+    float radius=-textureLod(lampMap,(cell+.5)/7.,0.).w;
+    vec2 projected=p.xz-cell*6.4+vec2(.73,-.38)*(height-p.y+.25);
+    float edge=max(abs(projected.x),abs(projected.y));
+    float cone=1.-smoothstep(radius-.22,radius+.17,edge);
+    shaft+=cone*step(.5,radius)*smoothstep(0.,2.3,p.y+.25)*(1.-smoothstep(height-.4,height,p.y));
+    p+=strideV;
+  }
+  return shaft*span*.08333;
+}
 uniform vec2 pixel;
 varying vec2 vUv;
 void main(){
@@ -14,20 +40,26 @@ void main(){
     vec3 b=texture2D(frame,vUv+vec2(float(i),float(j))*pixel*1.35).rgb;
     c+=max(vec3(0.),min(b,vec3(8.))-.66);
   }
-  gl_FragColor=vec4(c/9.,1.);
+  float scattering=0.;
+  if((level>1.5&&level<2.5)||(level>3.5&&level<4.5)){
+    float z=texture2D(depthTex,vUv).r;
+    float depth=nearZ*farZ/(farZ-z*(farZ-nearZ));
+    scattering=sunVolume(vUv,depth)/15.;
+  }
+  gl_FragColor=vec4(c/9.,scattering);
 }`
 const blur = `
 varying vec2 vUv;
 uniform sampler2D source;
 uniform vec2 spread;
 void main(){
-  vec3 c=texture2D(source,vUv).rgb*.2;
+  vec4 c=texture2D(source,vUv)*.2;
   for(int j=1;j<=4;j++){
     float s=float(j);
     vec2 d=spread*(s*1.95-1.);
-    c+=(texture2D(source,vUv-d).rgb+texture2D(source,vUv+d).rgb)*(.2-.04*s);
+    c+=(texture2D(source,vUv-d)+texture2D(source,vUv+d))*(.2-.04*s);
   }
-  gl_FragColor=vec4(c,1.);
+  gl_FragColor=c;
 }`
 const composite =
   sharedGLSL +
@@ -35,17 +67,17 @@ const composite =
 uniform sampler2D frame,depthTex,refl,bloom;
 uniform mat4 rayMatrix;
 uniform vec3 eye;
-uniform vec4 rings[5], passage;
+uniform vec4 rings[5], stride[5], passage, gait;
 uniform vec2 buoy;
 uniform sampler2D upstairs;
-uniform float dazzle;
 uniform float nearZ,farZ,exposure;
+
+uniform float dazzle;
+
 uniform vec2 pixel;
 varying vec2 vUv;
 
-vec3 glow(vec2 uv) {
-  return texture2D(bloom,uv).rgb;
-}
+
 float depthAt(vec2 uv){
   float z=texture2D(depthTex,uv).r;
   return nearZ*farZ/(farZ-z*(farZ-nearZ));
@@ -57,22 +89,50 @@ vec3 pool(vec3 color,vec2 uv){
   float depth=depthAt(uv);
   if(t>depth||t<0.)return color;
   vec3 p=eye+t*ray;
+  if(p.z>41.60)return color;
   vec2 q=p.xz;
   vec2 drift=vec2(time*.013,time*.023);
   vec2 wave=(texture2D(grain,q*.061+drift).gb-.5)*.81;
   wave+=(texture2D(grain,q.yx*.145-drift*.71).bg-.5)*.64;
   wave+=(texture2D(grain,q*.33-drift*1.13).gb-.5)*.34;
   wave+=(texture2D(grain,q.yx*.78+drift*2.).bg-.5)*.22;
-  float rip=0.;
-  for(int i=0;i<5;i++){
+  // A foot drives water ahead and to both sides, then leaves a turbulent trough.
+  float rip=0.,foam=0.;
+  if(dot(q-eye.xz,q-eye.xz)<28.)for(int i=0;i<5;i++){
     vec4 r=rings[i];
     float age=time-r.z;
+    if(age<0. || age>1.55)continue;
+    vec2 fw=stride[i].xy,side=vec2(-fw.y,fw.x);
     vec2 offset=q-r.xy;
-    float dist=length(offset);
-    float phase=dist-age*1.84;
-    float pulse=sin(phase*28.)*exp(-abs(phase)*5.-age*1.9)*r.w;
-    wave+=offset/max(.05,dist)*pulse;
-    rip+=abs(pulse);
+    vec2 at=vec2(dot(side,offset),dot(fw,offset));
+    at+=.026*wave+.018*(textureLod(grain,offset*.74+age*.12,0.).gb-.5);
+    float radius=.09+age*1.14;
+    float along=at.y-.21*(1.-exp(-age*5.))*r.w;
+    vec2 shaft=vec2(at.x,along*(along>0.? .88:.57));
+    float l=length(shaft);
+    float front=l-radius;
+    float thrust=(.62+.36*shaft.y/max(.06,l)+.14*stride[i].z*sign(at.x));
+    float crest=sin(front*31.+.38)*exp(-abs(front)*8.-age*2.35)*r.w*thrust;
+    float trail=exp(-abs(abs(at.x)-.105+min(0.,along)*.32)*18.-abs(along)*2.9-age*4.)*r.w;
+    vec2 eddy=textureLod(grain,q*1.51+age*.38,0.).gb-.5;
+    wave+= (side*shaft.x+fw*shaft.y)/max(.06,l)*crest*2.7;
+    wave+= (eddy*2.8+side*sign(at.x)*.8)*trail;
+    rip+=abs(crest)*.52+trail*.27;
+    foam+=smoothstep(.2,.82,trail+abs(crest)*.71)*smoothstep(.12,.48,length(eddy))*.78;
+  }
+  // Displace a small wedge ahead of each shin between heel strikes.
+  vec2 offsetLeg=q-eye.xz;
+  if(gait.z>.01 && dot(offsetLeg,offsetLeg)<2.25){
+    vec2 side=vec2(-gait.y,gait.x);
+    vec2 uvLeg=vec2(dot(offsetLeg,side),dot(offsetLeg,gait.xy));
+    for(int j=0;j<2;j++){
+      float leg=float(j)*2.-1.;
+      vec2 at=uvLeg-vec2(.132*leg,leg*gait.w*.18);
+      float bow=at.y-.14+abs(at.x)*.71;
+      float amount=gait.z*exp(-abs(bow)*19.-abs(at.x)*5.5);
+      wave+=amount*(gait.xy*.79+side*sign(at.x))*(1.+wave.x*.65);
+      foam+=amount*smoothstep(.35,.91,textureLod(grain,q*1.9+time*.143,0.).r);
+    }
   }
   float amp=level>.5&&level<1.5?1.59:1.;
   vec3 normal=normalize(vec3(wave.x*.19*amp,1.,wave.y*.19*amp));
@@ -99,7 +159,7 @@ vec3 pool(vec3 color,vec2 uv){
     surface+=vec3(.11,.18,.17)*(1.-smoothstep(.002,.012,abs(contact-.112)));
     surface+=reflection*(1.-smoothstep(.078,.158,contact))*.17;
   }
-  return surface;
+  return mix(surface,vec3(.62,.85,.85)*(.32+length(surface)),clamp(foam,0.,.78));
 }
 vec3 film(vec3 x){
   // Shoulder compression retains colour separation above middle grey.
@@ -117,7 +177,7 @@ void main(){
   c=mix(c,avg,smoothstep(.04,.44,contrast)*.52);
   // Opposed samples cancel the slope of a flat surface. Darken nearby contacts only.
   float z=depthAt(uv);
-  if(z<11. && level>1.5){
+  if(z<10.){
     float shadow=0.;
     for(int j=0;j<4;j++){
       float r=float(j)*2.399;
@@ -129,8 +189,9 @@ void main(){
     c*=1.-shadow*.083;
   }
   if(water>.01)c=pool(c,uv);
-  vec3 light=glow(uv);
-  c+=light*.225;
+  vec4 glow=texture2D(bloom,uv);
+  vec3 light=glow.rgb;
+  c+=light*.225+vec3(.049,.039,.023)*glow.a*15.;
   c+=dazzle*(.45+c*2.35+light*1.6)*vec3(1.,.945,.84);
   c*=exposure*(1.-.56*dot(center,center));
   c=film(c);
@@ -139,11 +200,11 @@ void main(){
   c+=vec3(.007,.009,.011);
   float dust=texture2D(grain,(gl_FragCoord.xy+floor(time*19.)*vec2(17.,31.))/256.).a;
   c+=(dust-.5)*.031;
-  if(passage.w>.5) {
+  if(abs(passage.w)>.5) {
     vec3 ray=(rayMatrix*vec4(uv*2.-1.,1.,1.)).xyz-eye/farZ;
-    float t=(passage.z-eye.z)/min(-.0001,ray.z);
+    float t=(passage.z-eye.z)/ray.z;
     vec2 at=eye.xy+t*ray.xy-passage.xy;
-    if(ray.z<0. && t>0. && t<z+.003 && abs(at.x)<1.382 && at.y>=-.002 && at.y<2.945)
+    if(ray.z*passage.w<0. && t>=0. && t<z+.003 && abs(at.x)<1.382 && at.y>=-.002 && at.y<2.945)
       c=texture2D(upstairs,uv).rgb;
   }
   gl_FragColor=vec4(mix(c,vec3(1.),smoothstep(.24,1.,dazzle)),1.);
@@ -167,6 +228,9 @@ export class View {
     this.preview = new T.WebGLRenderTarget(1, 1, { depthBuffer: false })
     this.glow = target(false)
     this.temp = target(false)
+    this.frustum = new T.Frustum()
+    this.proj = new T.Matrix4()
+    this.doorway = new T.Box3()
     this.cam = new T.PerspectiveCamera(69, 1, 0.04, 70)
     this.refCam = this.cam.clone()
     this.screen = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1)
@@ -191,13 +255,16 @@ export class View {
         buoy: new T.Vector2(-90, -90),
         passage: new T.Vector4(),
         upstairs: null,
-        fault: Array.from({ length: 6 }, () => new T.Vector3(-100, 0, -100)),
+        fault: Array.from({ length: 8 }, () => new T.Vector3(-100, 0, -100)),
         nearZ: this.cam.near,
         farZ: this.cam.far,
         eye: this.cam.position,
         rayMatrix: new T.Matrix4(),
         rings: Array.from({ length: 5 }, () => new T.Vector4(0, 0, -10, 0)),
-        beacons: Array.from({ length: 3 }, () => new T.Vector3()),
+        gait: new T.Vector4(),
+        stride: Array.from({ length: 5 }, () => new T.Vector4()),
+        lampMap: null,
+        groundMap: null,
       }).map(([k, value]) => [k, { value }]),
     )
     const pass = (fragmentShader) =>
@@ -255,6 +322,7 @@ export class View {
       m.dispose()
     }
     this.u.baked.value.dispose()
+    this.u.lampMap.value?.dispose()
     this.scene = null
   }
   dispose() {
@@ -270,12 +338,15 @@ export class View {
     // Split scene construction across frames while the current floor remains playable.
     let started = performance.now()
     const budget = async () => {
-      if (!background || performance.now() - started < 3) return
+      if (!background || performance.now() - started < 1.6) return
       await new Promise((resolve) => requestAnimationFrame(resolve))
       started = performance.now()
     }
     const { index, f } = world
-    const light = await this.loader.loadAsync('./light/' + index + '.png')
+    const [light] = await Promise.all([
+      this.loader.loadAsync(asset('./light/' + index + '.png')),
+      materials(index, this.u),
+    ])
     light.flipY = false
     light.minFilter = T.LinearFilter
     light.generateMipmaps = false
@@ -286,8 +357,21 @@ export class View {
     this.disposeScene()
     const scene = (this.scene = new T.Scene())
     this.world = world
+    this.entered = false
     const u = this.u
     u.baked.value = light
+    // Index specular sources by room instead of choosing three relative to the moving camera.
+    const cells = new Float32Array(7 * 7 * 4)
+    for (const l of world.lights) {
+      const [x, y, z] = l.c,
+        i = (Math.round(x / 6.4) + 7 * Math.round(z / 6.4)) * 4
+      if (z >= -3.2 && i >= 0 && i < cells.length) cells.set([x, y, z, l.kind === 'strip' ? 0.17 : 1], i)
+    }
+    for (const room of Object.values(world.rooms))
+      if (room.aperture)
+        cells[(Math.round(room.x / 6.4) + 7 * Math.round(room.z / 6.4)) * 4 + 3] = -room.aperture
+    const grid = (u.lampMap.value = new T.DataTexture(cells, 7, 7, T.RGBAFormat, T.FloatType))
+    grid.needsUpdate = true
     u.water.value = f.water
     u.level.value = index
     u.fault.value.forEach((v) => v.set(-100, 0, -100))
@@ -306,18 +390,40 @@ export class View {
     u.exposure.value = [1.01, 0.91, 1.06, 1.12, 1, 0.82][index]
     u.rings.value.forEach((v) => v.set(0, 0, -10, 0))
     scene.background = u.mist.value
-    scene.add(architecture(world, u))
+    // Reject covered tile and plaster fragments before the expensive material shader.
+    const shell = architecture(world, u)
+    const depth = new T.Mesh(
+      shell.geometry,
+      new T.ShaderMaterial({
+        uniforms: u,
+        side: T.DoubleSide,
+        colorWrite: false,
+        vertexShader: `varying float height;void main(){height=position.y;gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);}`,
+        fragmentShader: `uniform float mirror,water;varying float height;void main(){if(mirror>.5&&height<water-.008)discard;gl_FragColor=vec4(0.);}`,
+      }),
+    )
+    depth.renderOrder = -2
+    shell.renderOrder = -1
+    scene.add(depth, shell)
+    if (f.water) scene.add(droplets(u))
     if (index >= 2 && index !== 3) scene.add(skyDome(u))
     await budget()
     this.animation = await decorate(scene, world, u, budget)
     this.plants = await meadow(scene, world, u, budget)
     if (background) {
-      const textures = new Set([light, u.grain.value])
+      const textures = new Set([
+        light,
+        u.grain.value,
+        ...Object.entries(u)
+          .filter(([k, v]) => k.endsWith('Map') && v.value)
+          .map(([, v]) => v.value),
+      ])
       scene.traverse((o) => {
         if (o.material?.map) textures.add(o.material.map)
       })
       for (const map of textures) {
         await budget()
+        if (map.image?.decode) await map.image.decode()
         this.renderer.initTexture(map)
       }
     }
@@ -372,8 +478,11 @@ export class View {
       })
     }
   }
-  splash(x, z, size = 1) {
-    this.u.rings.value[this.cursor++ % 5].set(x, z, this.u.time.value, size)
+  splash(x, z, dx, dz, side) {
+    const i = this.cursor++ % 5,
+      speed = Math.max(0.01, Math.hypot(dx, dz))
+    this.u.rings.value[i].set(x, z, this.u.time.value, Math.min(1.6, 0.64 * speed))
+    this.u.stride.value[i].set(dx / speed, dz / speed, side, speed)
   }
   draw(player, t, dt, menu, next = null, preview = false) {
     const { renderer: r, cam, refCam: rc, world, scene, u } = this
@@ -389,27 +498,42 @@ export class View {
         : 0
     u.passage.value.w = 0
     u.upstairs.value = null
-    if (next?.ready && z < world.bottom + 8 && Math.abs(x - world.ex) < 5 && Math.cos(yaw) > -0.55) {
-      // Render the actual next room with the same view ray, including its water and exposure.
-      const offset = world.base + 2.56
-      next.view.draw(
-        {
-          ...player,
-          x: next.p.x + x - world.ex,
-          z: next.p.z + 1.15 + z - world.landing,
-          y: y - offset,
-          done: next.p.done,
-          turns: next.p.turns,
-          open: 0,
-        },
-        t,
-        dt,
-        false,
-        null,
-        true,
+    const visible = visibleRooms(world, cam.position)
+    if (next?.ready) {
+      const back = next.w.index < world.index
+      const [cx, cy, cz, sign] = back
+        ? [world.entry.x, world.entry.height, world.entry.z, -1]
+        : [world.ex, world.base + 2.56, world.landing, 1]
+      // Check the whole opening, even at grazing angles. Never recurse into another portal.
+      const distance = sign * (z - cz)
+      cam.updateMatrixWorld()
+      this.frustum.setFromProjectionMatrix(
+        this.proj.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse),
       )
-      u.passage.value.set(world.ex, offset, world.landing, 1)
-      u.upstairs.value = next.view.preview.texture
+      this.doorway.min.set(cx - 1.383, cy, cz - 0.05)
+      this.doorway.max.set(cx + 1.383, cy + 2.95, cz + 0.05)
+      if (
+        distance >= -0.01 &&
+        (distance < 8 || visible.has(back ? world.f.start : world.f.end)) &&
+        this.frustum.intersectsBox(this.doorway)
+      ) {
+        next.view.draw(
+          {
+            ...player,
+            ...cross(world, next.w, player),
+            done: next.p.done,
+            turns: next.p.turns,
+            open: next.p.open,
+          },
+          t,
+          dt,
+          false,
+          null,
+          true,
+        )
+        u.passage.value.set(cx, cy, cz, sign)
+        u.upstairs.value = next.view.preview.texture
+      }
     }
     if (menu) {
       cam.rotation.y += Math.sin(t * 0.12) * 0.026
@@ -418,43 +542,27 @@ export class View {
     cam.updateMatrixWorld()
     u.rayMatrix.value.multiplyMatrices(cam.matrixWorld, cam.projectionMatrixInverse)
     u.time.value = t
-    if (world.index === 0) {
-      const target = world.f.water - 0.087 * (Number(player.done[0]) + Number(player.done[1]))
-      u.water.value = T.MathUtils.damp(u.water.value, target, 1.35, dt)
+    if (world.f.water) {
+      const target = waterline(world, player)
+      u.water.value = preview || !this.entered ? target : T.MathUtils.damp(u.water.value, target, 1.35, dt)
+      this.entered = true
     }
     if (world.index === 3) {
       const power = 0.73 + Number(player.done[0]) * 0.19 + Number(player.done[1]) * 0.24
       u.exposure.value = T.MathUtils.damp(u.exposure.value, power, 4, dt)
     }
+    const speed = Math.hypot(player.dx, player.dz) || 0.0001
+    u.gait.value.set(
+      player.dx / speed,
+      player.dz / speed,
+      u.water.value > player.ground + 0.018 && !preview ? Math.min(1.2, speed * 0.49) : 0,
+      Math.cos(player.step * Math.PI),
+    )
     u.buoy.value.set(-90, -90)
-    this.animation(player, t, dt)
-    this.plants?.(player)
+    this.animation(player, t, dt, visible)
+    this.plants?.(visible)
     r.info.reset()
-    if (world.f.water) {
-      let a = 1e6,
-        b = a,
-        c = a
-      const v = u.beacons.value
-      for (const l of world.lights) {
-        const d = (l.c[0] - x) ** 2 + (l.c[2] - z) ** 2
-        if (d >= c) continue
-        if (d < a) {
-          c = b
-          b = a
-          a = d
-          v[2].copy(v[1])
-          v[1].copy(v[0])
-          v[0].fromArray(l.c)
-        } else if (d < b) {
-          c = b
-          b = d
-          v[2].copy(v[1])
-          v[1].fromArray(l.c)
-        } else {
-          c = d
-          v[2].fromArray(l.c)
-        }
-      }
+    if (u.water.value > 0.01) {
       rc.position.set(cam.position.x, 2 * u.water.value - cam.position.y, cam.position.z)
       rc.rotation.set(-cam.rotation.x, cam.rotation.y, -cam.rotation.z, 'YXZ')
       rc.projectionMatrix.copy(cam.projectionMatrix)
@@ -475,4 +583,38 @@ export class View {
     r.render(this.post, this.screen)
     if (preview) r.setRenderTarget(null)
   }
+}
+
+function droplets(uniforms) {
+  const g = new T.BufferGeometry()
+  const data = []
+  for (let i = 0; i < 5; i++) for (let j = 0; j < 52; j++) data.push(i, j, ((j * 31) % 53) / 53)
+  g.setAttribute('position', new T.Float32BufferAttribute(data, 3))
+  const points = new T.Points(
+    g,
+    new T.ShaderMaterial({
+      uniforms,
+      transparent: true,
+      depthWrite: false,
+      vertexShader: `
+    uniform vec4 rings[5],stride[5];uniform float time,water,mirror;
+    varying float alpha;
+    void main(){
+      int i=int(position.x);vec4 r=rings[i];
+      float a=position.y*2.39996;float rnd=position.z;
+      float t=time-r.z-.038*rnd;
+      float h=(.42+rnd*1.26)*r.w*t-4.91*t*t;
+      if(h<=0.||mirror>.5||water<.01){gl_Position=vec4(2.,2.,2.,1.);gl_PointSize=1.;return;}
+      vec2 dir=vec2(cos(a),sin(a));
+      vec2 q=r.xy+dir*(.078+t*(.46+.33*sin(a*7.))*r.w)+stride[i].xy*t*r.w*.61;
+      vec4 v=viewMatrix*vec4(q.x,water+h,q.y,1.);
+      gl_Position=projectionMatrix*v;
+      gl_PointSize=clamp((2.3+2.6*fract(a*2.))/(-v.z),1.,7.);
+      alpha=smoothstep(0.,.04,h)*.47;
+    }`,
+      fragmentShader: `varying float alpha;void main(){float d=length(gl_PointCoord-.5);gl_FragColor=vec4(.66,.95,1.,alpha*(1.-smoothstep(.23,.49,d)));}`,
+    }),
+  )
+  points.frustumCulled = false
+  return points
 }

@@ -9,10 +9,9 @@ const data = {}
 for (let i = 0; i < 6; i++) data['./light/' + i + '.png'] = embed('light/' + i + '.png', 'image/png')
 for (const x of fs.readdirSync('dist').filter((file) => file.endsWith('.ogg')))
   data['./' + x] = embed(x, 'audio/ogg')
-bundle = bundle
-  .replace(/this\.loader\.loadAsync\(([^)]+\.png.)\)/, 'this.loader.loadAsync(embedded[$1])')
-  .replace(/await fetch\(([^)]+\.ogg.)\)/, 'await fetch(embedded[$1])')
-if (bundle.split('embedded[').length !== 3) throw Error('Missing local asset reference')
+for (const x of fs.readdirSync('dist/material').filter((file) => file.endsWith('.webp')))
+  data['./material/' + x] = embed('material/' + x, 'image/webp')
+if (!bundle.includes('ASTRAZE_ASSETS')) throw Error('Missing local asset resolver')
 const html = src
   .replace(/<link rel="icon"[^>]+>/, '<link rel="icon" href="' + embed('star.svg', 'image/svg+xml') + '">')
   .replace(/<use href=".+?"\/>/, () => icon)
@@ -22,7 +21,7 @@ const html = src
     () =>
       '<script type="module">\n/*' +
       read('three-license.txt') +
-      '*/\nconst embedded=' +
+      '*/\nglobalThis.ASTRAZE_ASSETS=' +
       JSON.stringify(data) +
       ';\n' +
       bundle +

@@ -46,6 +46,8 @@ with sync_playwright() as pw:
       turn(g.x,g.z)
     }
     if(kind==='stairs')await walk(w.ex,w.index===5?w.bottom-.78:w.top+1.23)
+    if(kind==='return')await walk(w.entry.x,w.entry.z+.82)
+    if(kind==='approach')await walk(w.entry.x,w.entry.z-2.1)
     if(kind==='out')await walk(w.ex,w.top-1)
     for(let i=0;i<5;i++)await frame()
     return [w.index,p.distance,p.elapsed,inspection().mode,p.done]
@@ -58,7 +60,19 @@ with sync_playwright() as pw:
    page.wait_for_function('i=>inspection().w.index===i&&inspection().mode==="play"',arg=i)
    goals,end=page.evaluate('()=>[inspection().w.f.goals,inspection().w.f.end]')
    print('floor',i,goals,'locked',page.evaluate('inspection().locked'),flush=True)
-   if i>0: page.screenshot(path='.work/start'+str(i)+'.png')
+   if i>0:
+    page.screenshot(path='.work/start'+str(i)+'.png')
+    cmd('approach')
+    page.evaluate('()=>document.dispatchEvent(new MouseEvent("mousemove",{movementX:Math.round((inspection().p.yaw-Math.PI)/.0021)}))')
+    page.wait_for_timeout(120)
+    page.screenshot(path='.work/reverse'+str(i)+'.png')
+    cmd('return')
+    page.wait_for_function('i=>inspection().w.index===i-1',arg=i)
+    assert page.evaluate('inspection().p.done.every(Boolean) && inspection().p.open>.99')
+    cmd('stairs')
+    cmd('out')
+    page.wait_for_function('i=>inspection().w.index===i',arg=i)
+    print('round trip ok',i,flush=True)
    for j,cell in enumerate(goals):
     cmd('go',cell);cmd('aim',j)
     if j==0:page.screenshot(path='.work/action'+str(i)+'.png')

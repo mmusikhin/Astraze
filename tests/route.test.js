@@ -52,8 +52,9 @@ for (const [index, f] of floors.entries()) {
       room = id
     }
     if (index === 2) {
-      act(w, p, 1)
-      assert.ok(!p.done[1])
+      const alternate = spawn(w)
+      act(w, alternate, 1)
+      assert.deepEqual(alternate.done, [false, true, false])
     }
     for (const goal of w.goals) {
       go(goal.id)

@@ -21,7 +21,7 @@ Use a WebGL 2 browser with hardware acceleration, a keyboard and a mouse. Select
 
 High is the default quality. Auto shows its current tier and resolution scale in Settings. You can turn Camera motion all the way down and still look around with the mouse.
 
-There is no timer. The walking route takes roughly 11½ minutes with the solutions known. Exploration time varies. The game saves locally at interactions, during play and on pause. Continue restores your position. A new game replaces that browser's saved run. Finishing clears the run and preserves preferences.
+There is no timer. The walking route takes roughly 11½ minutes with the solutions known. Exploration time varies. The game saves locally at interactions, during play and on pause. Continue restores your position. You can walk back downstairs at any time before the exit. Gates remain unlocked and completed actions persist across floors. A new game replaces that browser's saved run. Finishing clears the run and preserves preferences.
 
 ![The Cistern](docs/cistern.jpg)
 
@@ -48,9 +48,9 @@ Serve the contents of `dist/` over HTTP. Assets are relative to the game and can
 
 ## Rendering and sound
 
-- Three.js renders the architecture in metres. A custom offline ray tracer calculates area lighting, skylight shadows and diffuse bounces. Each floor uses one atlas. The next floor is prepared during exploration and can be seen up the stairs. Crossing the landing preserves your view and walking speed.
-- A reflected camera and the main depth buffer drive the water. Footsteps disturb its surface. Closing the sluice valves lowers the waterline. Floating rings drift under contact. Raised tile decks break up the shallow baths.
-- Instanced blades, flower petals and branches share the floor lighting. Individual grass tufts fade with distance. The footprint of the changing room vegetation also determines whether you hear grass or tile. Auto quality adjusts resolution according to recent frame intervals. Performance mode sets a fixed lower internal resolution.
+- Three.js renders the architecture in metres. A custom offline ray tracer calculates area lighting, skylight shadows and diffuse bounces. Each floor uses one atlas. Both sides of each stair landing have a live view. A shared coordinate transform preserves the camera, stride and speed when walking in either direction. Some fluorescent fixtures switch off and restart on their own schedules.
+- A reflected camera and the main depth buffer drive the water. Footsteps push water sideways, leaving spray and a broken wake. Closing the valves lowers the waterline. Floating rings drift under contact. Look for red key marks in Lane Eight. In the Drainage Hall, each active pump lowers the water in the low bays.
+- Instanced blades, flower heads and branching trees use [photographic maps](CREDITS.md) and share the floor lighting. Vegetation keeps fixed roots and height. The renderer skips hidden rooms by tracing the viewing angles through their openings. The footprint of the changing room vegetation also determines whether you hear grass or tile. Auto quality adjusts resolution according to recent frame intervals. Performance mode sets a fixed lower internal resolution.
 - The original ambient score, pool and garden soundscapes, and footstep recordings were made with Sound. Web Audio handles loop crossfades, filtering, room reverb, positional cues and mechanical effects. Separate recordings cover wading, grass and dry tile. Sound starts after a user gesture.
 
 ![The Solar Gallery](docs/gallery.jpg)
@@ -73,6 +73,6 @@ npm run bake -- 1 4
 
 The second command rebuilds only the second and fifth floors. Baking requires MSVC with the C++ desktop workload on Windows or g++ with OpenMP on Linux. Building or playing the checked-in game does not require C++.
 
-The Node tests check directed passages, matching doorway widths, collision boundaries, progression, stair routes, saved actions and atlas dimensions. The optional browser run uses Python with Playwright and its Chromium installation. With Vite running on port 5173, run `python tests/journey.py` from the project root. It accelerates the game clock and drives the real movement and interaction handlers. It is unsuitable for performance measurement.
+The Node tests check directed passages, matching doorway widths, collision boundaries, progression, stair routes, saved actions and atlas dimensions. The optional browser run uses Python with Playwright and its Chromium installation. With Vite running on port 5173, run `python tests/journey.py` from the project root. It accelerates the game clock and drives the real movement and interaction handlers. It crosses each staircase in both directions. It is unsuitable for performance measurement. Run `python tests/revisit.py` to check a legacy save, lights with the camera still, saving after a descent and resuming on the stairs.
 
-Three.js is distributed under the [MIT license](public/three-license.txt). All screenshots in this document come from the browser game.
+See [credits and material sources](CREDITS.md). Three.js is distributed under the [MIT license](public/three-license.txt). All screenshots in this document come from the browser game.

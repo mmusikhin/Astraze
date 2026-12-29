@@ -27,6 +27,10 @@ export function makeWorld(index) {
   // The reflecting baths occupy the low bays, with two tiled risers up to the promenade.
   const pools = new Set('56 55 54 44 34 32 23 14 15 05 51 41 21 42 61'.split(' '))
   for (const r of Object.values(rooms)) r.y = index === 2 && !pools.has(r.id) ? 0.32 : 0
+  const start = rooms[f.start]
+  const entry = index
+    ? { x: start.x, z: start.z + R, height: index === 1 ? 0.48 : index === 2 ? 0.32 : 0 }
+    : null
   const wall = wet ? 0 : garden ? (roof ? 2 : 3) : 2,
     ground = wet ? 1 : garden ? 4 : 6
   const sky = roof
@@ -91,6 +95,11 @@ export function makeWorld(index) {
         [Math.cos(t), 0, Math.sin(t)],
         m,
       )
+      if (round) {
+        const span =
+          Math.round((2 * Math.PI * radius) / (index === 0 ? 0.245 : 0.16)) * (index === 0 ? 0.245 : 0.16)
+        faces.at(-1).wrap = [0, 1, 1, 0].map((j, k) => [((i + j) * span) / sides, k < 2 ? 0 : h])
+      }
       if (round)
         faces.at(-1).corners = faces.at(-1).p.map(([px, , pz]) => [(px - x) / radius, 0, (pz - z) / radius])
     }
@@ -102,7 +111,8 @@ export function makeWorld(index) {
     const [dx, dz] = directions[d],
       n = [-dx, 0, -dz],
       u = [-dz, 0, dx]
-    const exit = id === f.end && d === 0,
+    const incoming = entry && id === f.start && d === 2,
+      exit = (id === f.end && d === 0) || incoming,
       neighbor = rooms[dest]
     const loc = (s, y, t = -0.14) => [x + dx * (R + t) - dz * s, y, z + dz * (R + t) + dx * s]
     const line = (left, right, y, h) => face([loc(left, y), loc(right, y), loc(right, h), loc(left, h)], n)
@@ -115,11 +125,6 @@ export function makeWorld(index) {
     if (!dest && !exit) {
       solid(-R, R)
       if (roof) slab(x + dx * (R - 0.07), z + dz * (R - 0.07), H, dx ? 0.14 : S, dx ? S : 0.14, 2)
-      if (index && id === f.start && d === 2) {
-        // This wall is only visible from inside. Its reverse opens onto the incoming landing.
-        faces[faces.length - (roof ? 2 : 1)].m = 7
-        return
-      }
       const isGoal = f.goals.indexOf(id)
       const target = isGoal >= 0 && r.fitting === d
       if (target) {
@@ -135,8 +140,8 @@ export function makeWorld(index) {
           dir: Math.atan2(-dx, -dz),
         })
         if (index !== 1) {
-          const width = [0.86, 0, 0.68, 0.68, 1.58][index]
-          const depth = [0.68, 0, 0.66, 0.57, 0.25][index]
+          const width = [0.91, 0, 0.86, 0.68, 1.58][index]
+          const depth = [0.65, 0, 0.48, 0.57, 0.25][index]
           const [cx, , cz] = loc(0, 0, -0.14 - depth / 2)
           block(cx, cz, dx ? depth : width, dx ? width : depth)
         }
@@ -145,16 +150,41 @@ export function makeWorld(index) {
         const [px, , pz] = loc(s, 0, -offset)
         props.push({ type, x: px, y: r.y, z: pz, d, id, dir: Math.atan2(-dx, -dz) })
       }
+      if (target && index === 1) {
+        prop('keyWall', 0, 0.146)
+        return
+      }
       if (target || (kind === 'arcade' && d === 1)) return
       if (id === f.end) {
         if (!roof && d === 1) prop('story')
+        if (!roof && d === 3) prop('up', 0, 0.146)
         return
       }
       const tag = (Number(id) * 17 + d * 13 + index * 3) % 23
-      if (!roof && (tag < 4 || (id === f.start && d === 3 && index > 0))) {
-        prop(tag === 0 || tag === 1 ? 'mural' : 'story')
+      if (index === 1 && id === '66' && !target) {
+        prop('keySign')
         return
       }
+      if (
+        index === 1 &&
+        ['35', '55', '56', '33', '13', '65', '53'].includes(id) &&
+        r.links.filter(Boolean).length > 1
+      ) {
+        const to = r.links.indexOf(route(rooms, id, '66')[1])
+        if (to !== (d + 2) % 4) {
+          prop('keyTrail', 0, 0.146)
+          props.at(-1).right = to === (d + 1) % 4
+          return
+        }
+      }
+      if (!roof && (tag < 4 || (id === f.start && d === 3 && index > 0))) {
+        if (tag === 1 || tag === 3 || (index === 1 && id === f.start))
+          prop(tag === 1 ? 'eye' : 'scratch', 0, 0.146)
+        else prop(tag === 0 ? 'mural' : 'story')
+        return
+      }
+      if (tag === 6 || tag === 9 || (id === '36' && d === 3 && index === 0))
+        prop(tag === 6 ? 'scratch' : 'eye', 1.72, 0.146)
       if (roof) {
         if (rng() < 0.24 || r.links.filter(Boolean).length === 1) prop('exitSign', rng() - 0.5)
       } else if (!wet && index === 3) {
@@ -168,8 +198,8 @@ export function makeWorld(index) {
       } else if (rng() < 0.155 && kind !== 'arcade') {
         if (rng() > 0.48 && !r.y) {
           prop('ladder')
-          const [px, , pz] = loc(0, 0, -0.305)
-          block(px, pz, dx ? 0.35 : 0.68, dx ? 0.68 : 0.35)
+          const [px, , pz] = loc(0, 0, -0.56)
+          block(px, pz, dx ? 0.84 : 1.48, dx ? 1.48 : 0.84)
         } else prop('mark')
       }
       return
@@ -190,6 +220,21 @@ export function makeWorld(index) {
             : lane
               ? 2.54
               : 1.04 + (seed % 4) * 0.34
+    // At open garden junctions the adjoining walls end flush with the turn.
+    if (roof && !exit && (wide || a > 2.2)) {
+      ;(r.widths ??= [])[d] = S
+      for (const sign of [-1, 1]) {
+        const side = (d + sign + 4) % 4
+        if (!r.links[side] && neighbor.links[side]) {
+          const s = R * sign
+          face(
+            [loc(s, 0, 0), loc(s - 0.14 * sign, 0, 0), loc(s - 0.14 * sign, H, 0), loc(s, H, 0)],
+            mul(n, -1),
+          )
+        }
+      }
+      return
+    }
     if (dest) {
       const widths = (r.widths ??= [])
       widths[d] = a * 2
@@ -209,9 +254,11 @@ export function makeWorld(index) {
     }
     const arch = !exit && (arcade || index === 0 || index === 2 || (index === 4 && seed % 3 === 0))
     let shoulder = arch
-      ? Math.min(H - a - 0.2, arcade ? 2.28 : 1.9)
+      ? Math.min(H - a - 0.2, arcade ? 2.28 : index === 2 && wide ? 2.8 : 1.9 + (seed % 3) * 0.2)
       : exit
-        ? 3
+        ? incoming
+          ? entry.height + 2.94
+          : 3
         : roof
           ? H
           : wide
@@ -223,7 +270,7 @@ export function makeWorld(index) {
     solid(-R, -a)
     solid(a, R)
     if (arch) {
-      const pieces = 36
+      const pieces = 56
       const edge = (i) => {
         const theta = (i * Math.PI) / pieces
         return [a * Math.cos(theta), shoulder + a * Math.sin(theta)]
@@ -238,6 +285,10 @@ export function makeWorld(index) {
             [loc(l, h), loc(b, k), loc(b, k, 0.14), loc(l, h, 0.14)],
             [u[0] * c, -Math.sin(((i + 0.5) * Math.PI) / pieces), u[2] * c],
           )
+          faces.at(-1).wrap = [i + 1, i, i, i + 1].map((j, k) => [
+            (a * Math.PI * j) / pieces,
+            k < 2 ? 0 : 0.28,
+          ])
           faces.at(-1).corners = [i + 1, i, i, i + 1].map((j) => {
             const angle = (Math.PI * j) / pieces
             return [-u[0] * Math.cos(angle), -Math.sin(angle), -u[2] * Math.cos(angle)]
@@ -287,6 +338,16 @@ export function makeWorld(index) {
     const hasPlants = garden || index === 3
     r.floor = faces.length
     slab(x, z, r.y, S, S, r.y ? 6 : ground)
+    if (entry?.height && id === f.start) {
+      // A dry apron occludes the far water plane from below the stair crest.
+      const count = Math.round(entry.height / STEP)
+      for (let j = 0; j < count; j++) {
+        const edge = entry.z - 0.62 - (count - 1 - j) * RUN
+        const len = j === count - 1 ? 0.62 : RUN
+        slab(x, edge + len * 0.5, (j + 1) * STEP, S, len, 6)
+        wallStrip([x - R, edge], [x + R, edge], j * STEP, (j + 1) * STEP, [0, 0, -1], 0)
+      }
+    }
     if (hasPlants) fields.push(r)
     if (kind === 'court') {
       if (index === 4 && Number(id) % 3 !== 1) r.tree = { x: -1.55, z: -1.45, species: 1 }
@@ -305,12 +366,25 @@ export function makeWorld(index) {
     const hole = (index === 2 || garden) && (kind || goal || end || rng() < 0.28)
     if (hole) {
       const a = kind === 'court' ? 2.55 : kind === 'well' ? 1.5 : 1.97
+      r.aperture = a
       for (const sign of [-1, 1]) {
         slab(x + sign * (R + a) * 0.5, z, H, R - a, S, wall, down)
         slab(x, z + sign * (R + a) * 0.5, H, 2 * a, R - a, wall, down)
         wallStrip([x - a, z + a * sign], [x + a, z + a * sign], H, H + 0.6, [0, 0, -sign])
         wallStrip([x + a * sign, z - a], [x + a * sign, z + a], H, H + 0.6, [-sign, 0, 0])
       }
+    } else if ((kind === 'well' || kind === 'atrium' || kind === 'lobby') && !goal) {
+      // Deep stepped ceiling coves break up the repeating bays.
+      const rim = kind === 'lobby' ? 0.34 : 0.53,
+        a = R - rim,
+        y = H - (kind === 'lobby' ? 0.3 : 0.7)
+      for (const sign of [-1, 1]) {
+        slab(x + sign * (R + a) * 0.5, z, y, rim, S, wall, down)
+        slab(x, z + sign * (R + a) * 0.5, y, 2 * a, rim, wall, down)
+        wallStrip([x - a, z + sign * a], [x + a, z + sign * a], y, H, [0, 0, -sign])
+        wallStrip([x + sign * a, z - a], [x + sign * a, z + a], y, H, [-sign, 0, 0])
+      }
+      slab(x, z, H, 2 * a, 2 * a, index === 3 ? 5 : wall, down)
     } else slab(x, z, H, S, S, index === 3 ? 5 : wall, down)
     const warm = [1, 0.77, 0.49],
       ice = [0.6, 0.84, 1],
@@ -318,12 +392,12 @@ export function makeWorld(index) {
     if (index === 0 && kind === 'arcade' && !r.links[1]) {
       const tint = id === '35' ? [1, 0.86, 0.54] : [0.71, 1, 0.91]
       lamp(
-        [x + R - 0.22, 2.65, z],
+        [x + R - 0.31, 2.81, z],
         [0, 0, 1.12],
         [0, 1.99, 0],
         [-1, 0, 0],
         tint,
-        id === '35' ? 48 : 18,
+        id === '35' ? 36 : 20,
         'window',
       )
     } else if (index === 1 && kind === 'lane') {
@@ -354,7 +428,16 @@ export function makeWorld(index) {
           goal ? 35 : end ? 39 : dim ? 5 : index === 3 ? 9 : kind ? 22 : 14,
         )
     }
-    if (!hole && !goal && !end && !kind && (Number(id) + 3 * index) % 7 === 2 && index < 4)
+    if (
+      !hole &&
+      !goal &&
+      !end &&
+      index < 4 &&
+      ((!kind && (Number(id) + 3 * index) % 7 === 2) ||
+        (index === 1 && id === '16') ||
+        (index === 0 && id === '33') ||
+        (index === 3 && id === '06'))
+    )
       lights.at(-1).flicker = true
     if (
       wet &&
@@ -424,11 +507,43 @@ export function makeWorld(index) {
       }
     slab(ex, bottom - 23, -0.025, 80, 40, 4)
   }
+  // Paint key marks over the next doorway at junctions with no free wall.
+  if (index === 1) {
+    const path = route(rooms, f.start, f.goals[0])
+    path.slice(0, -1).forEach((id, j) => {
+      const r = rooms[id],
+        d = r.links.indexOf(path[j + 1])
+      if (props.some((s) => s.id === id && s.type === 'keyTrail')) return
+      const [dx, dz] = directions[d]
+      const wide = r.kind === 'atrium' || rooms[path[j + 1]].kind === 'atrium'
+      // The shallow lintel over a wide opening has no room for a mark.
+      if (wide) {
+        const side = j % 2 ? 1 : -1
+        props.push({
+          type: 'keyTrail',
+          x: r.x + dx * 3.052 - dz * side * 2.965,
+          z: r.z + dz * 3.052 + dx * side * 2.965,
+          dir: Math.atan2(-dx, -dz),
+          id,
+          small: true,
+          right: side < 0,
+        })
+      } else
+        props.push({
+          type: 'keyDrop',
+          x: r.x + dx * 3.052,
+          z: r.z + dz * 3.052,
+          dir: Math.atan2(-dx, -dz),
+          id,
+        })
+    })
+  }
   goals.sort((a, b) => a.i - b.i)
   return {
     index,
     f,
     base,
+    entry,
     landing,
     ramps,
     rooms,

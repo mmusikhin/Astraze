@@ -13,12 +13,14 @@ const inks = [
 // Printed graphics, numbered wall tiles and original linocut landscapes.
 export function decal(label, style) {
   const c = document.createElement('canvas'),
-    q = c.getContext('2d')
+    q = c.getContext('2d', { willReadFrequently: true })
   const art = style === 'art' || style === 'landscape',
     mural = style === 'mural'
-  c.width = art || mural ? 768 : 512
-  c.height = art ? 768 : mural ? 480 : 192
-  const { width: w, height: h } = c
+  const small = style === 'ivory' && /^\d+$/.test(label)
+  c.width = art || mural ? 768 : small ? 128 : 512
+  c.height = art ? 768 : mural ? 480 : small ? 48 : 192
+  if (small) q.scale(0.25, 0.25)
+  const { width: w, height: h } = small ? { width: 512, height: 192 } : c
   const rand = random(2333 + Number(label || 0) || 872)
   const rect = (x, y, a, b, color) => {
     q.fillStyle = color

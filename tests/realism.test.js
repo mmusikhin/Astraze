@@ -29,9 +29,9 @@ test('Approaching every ladder stops before the rungs and saves remain safe', ()
       p.z = s.z - 1.6 * dz
       for (let i = 0; i < 120; i++) slide(w, p, dx * 0.026, dz * 0.026)
       const distance = Math.hypot(s.x - p.x, s.z - p.z)
-      assert.ok(distance > 0.56 && distance < 0.71)
+      assert.ok(Math.abs(distance - 1.08) < 0.001)
       const restored = spawn(w, { ...checkpoint(w, p), x: s.x - dx * 0.1, z: s.z - dz * 0.1 })
-      assert.ok(Math.hypot(restored.x - s.x, restored.z - s.z) > 0.56)
+      assert.ok(Math.hypot(restored.x - s.x, restored.z - s.z) >= 1.079)
     }
   }
 })

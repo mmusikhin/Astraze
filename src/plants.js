@@ -4,248 +4,296 @@ import { growth } from './play.js'
 import { pack } from './world.js'
 import { sharedGLSL } from './surface.js'
 
-// Each tuft is a small instanced fan of curved blades. Flower petals turn up
-// independently of the stems. Roots sample the floor's actual light atlas.
+const V = T.Vector3,
+  tau = 2 * Math.PI
+
+// Coordinates refer to cropped regions of local scan atlases. Every root keeps
+// its exact world position, scale and orientation throughout the walk.
+function meshData() {
+  const pos = [],
+    rgb = [],
+    detail = [],
+    indices = []
+  function v(p, c, u = 0, y = 0, id = 0) {
+    pos.push(...p.toArray())
+    rgb.push(...c)
+    detail.push(u, 1 - y, id)
+    return pos.length / 3 - 1
+  }
+  function strip(i) {
+    indices.push(i, i + 1, i + 2, i + 1, i + 3, i + 2)
+  }
+  function geo() {
+    const g = new T.BufferGeometry()
+    for (const [name, arr] of [
+      ['position', pos],
+      ['color', rgb],
+      ['detail', detail],
+    ])
+      g.setAttribute(name, new T.Float32BufferAttribute(arr, 3))
+    g.setIndex(indices)
+    return g
+  }
+  return { v, strip, geo, indices }
+}
+
+function tuft(rng, flora) {
+  const { v, strip, geo, indices } = meshData()
+  for (let i = 0; i < (flora ? 2 : 6); i++) {
+    const t = i * 2.3999,
+      axis = new V(Math.cos(t), 0, Math.sin(t)),
+      lateral = new V(-axis.z, 0, axis.x)
+    const h = flora ? 0.39 : 0.18 + 0.2 * rng(),
+      bend = flora ? 0.062 : 0.04 + 0.12 * rng(),
+      w = flora ? 0.002 : 0.004 + rng() * 0.005
+    const base = axis.clone().multiplyScalar(flora ? 0 : 0.15 * rng())
+    for (let j = 0; j < 3; j++) {
+      const s = j * 0.5,
+        p = base.clone().addScaledVector(flora ? new V(1, 0, 0) : axis, s * s * bend)
+      p.y = h * s
+      const color = [0.064 + 0.096 * s, 0.116 + 0.175 * s, 0.017 + 0.024 * s]
+      const b = v(p.clone().addScaledVector(lateral, -w * (1 - 0.96 * s)), color)
+      v(p.clone().addScaledVector(lateral, w * (1 - 0.96 * s)), color)
+      if (j) strip(b - 2)
+    }
+  }
+  if (flora) {
+    for (let j = 0; j < 6; j++) {
+      const t = 2.4 * j,
+        h = 0.04 + j * 0.046,
+        a = new V(0.062 * (h / 0.39) ** 2, h, 0)
+      const dir = new V(Math.cos(t), 0.51, Math.sin(t)),
+        right = new V(-dir.z, 0, dir.x)
+      const b = v(a, [0.044, 0.06, 0.02])
+      for (const sign of [-1, 1])
+        v(
+          a
+            .clone()
+            .addScaledVector(dir, 0.056)
+            .addScaledVector(right, 0.012 * sign),
+          [0.087, 0.188, 0.024],
+        )
+      v(a.clone().addScaledVector(dir, 0.112), [0.17, 0.225, 0.063])
+      strip(b)
+    }
+    const c = new V(0.062, 0.389, 0)
+    const core = v(c, [1, 1, 1], 0.181, 0.821, 2)
+    for (let j = 0; j <= 16; j++) {
+      const a = (j * tau) / 16,
+        x = Math.cos(a),
+        z = Math.sin(a)
+      const mid = v(
+        c.clone().add(new V(x * 0.024, 0.003 + z * 0.009, z * 0.024)),
+        [1, 1, 1],
+        0.181 + 0.079 * x,
+        0.821 + 0.079 * z,
+        2,
+      )
+      v(
+        c.clone().add(new V(x * 0.051, 0.015 + z * 0.019 + 0.004 * Math.sin(5 * a), z * 0.051)),
+        [1, 1, 1],
+        0.181 + 0.168 * x,
+        0.821 + 0.168 * z,
+        2,
+      )
+      if (j) {
+        indices.push(core, mid - 2, mid)
+        strip(mid - 2)
+      }
+    }
+  } else {
+    // Bow two clumps in different directions to avoid a flat cross silhouette.
+    for (const [u0, u1, base, top, a, size] of [
+      [0.186, 0.465, 0.884, 0.743, 0.7, 0.45],
+      [0.565, 0.81, 0.856, 0.738, 2.1, 0.42],
+    ]) {
+      const dir = new V(Math.cos(a), 0, Math.sin(a)),
+        fwd = new V(-dir.z, 0, dir.x)
+      for (let j = 0; j < 3; j++) {
+        const s = j * 0.5,
+          x = dir.clone().multiplyScalar((s - 0.5) * size),
+          u = u0 + (u1 - u0) * s
+        const b = v(x.clone().addScaledVector(fwd, (s - 0.5) ** 2 * 0.14), [1, 1, 1], u, base, 1)
+        const tip = x.clone().addScaledVector(fwd, (s - 0.5) ** 2 * 0.31 + 0.046)
+        tip.y = 0.24
+        v(tip, [1, 1, 1], u, top, 1)
+        if (j) strip(b - 2)
+      }
+    }
+  }
+  return geo()
+}
+
+function branches(rng, slender) {
+  const { v, strip, geo, indices } = meshData()
+  function twig(a, forward, len, r, depth) {
+    const side = forward
+        .clone()
+        .cross(new V(1, 0, 0))
+        .normalize(),
+      up = forward.clone().cross(side)
+    const facets = depth > 1 ? 14 : 6
+    const slices = depth > 1 ? 6 : 2
+    const bend = (rng() - 0.5) * 0.24 * len
+    const p = (s) =>
+      a
+        .clone()
+        .addScaledVector(forward, s * len)
+        .addScaledVector(side, bend * Math.sin(s * 3.14))
+    for (let j = 0; j <= facets; j++) {
+      const theta = (tau * j) / facets
+      const d = side.clone().multiplyScalar(Math.cos(theta)).addScaledVector(up, Math.sin(theta))
+      const light = 0.63 + 0.42 * (d.x - d.z * 0.6) + 0.14 * rng()
+      for (let k = 0; k <= slices; k++) {
+        const s = k / slices
+        const pt = p(s).addScaledVector(d, r * (1 - 0.63 * s) * (1 + 0.045 * Math.cos(theta * 5)))
+        const i = v(pt, [light, light, light], j / facets, s * len, 3)
+        if (j && k) {
+          const a0 = i - 1 - slices - 1
+          // The two adjacent radial strips share vertices along the axis.
+          const q = i - slices - 1
+          const t = i - 1
+          triQuad(a0, q, t, i)
+        }
+      }
+    }
+    if (depth) {
+      const forks = depth === 3 ? 7 : depth === 2 ? 4 : 3
+      for (let j = 0; j < forks; j++) {
+        const angle = j * 2.4 + rng() * 0.72,
+          t = 0.31 + (j * 0.68) / (forks - 1)
+        const d = new V(Math.cos(angle), rng() - 0.23 + (slender ? 0.73 : 0.16), Math.sin(angle))
+          .addScaledVector(forward, (depth === 3 ? 0.8 : 0.43) + (j === forks - 1 ? 1.13 : 0))
+          .normalize()
+        twig(p(t), d, (0.46 + rng() * 0.32) * Math.sqrt(depth), r * (0.58 - 0.18 * t), depth - 1)
+      }
+    } else {
+      for (let j = 0; j < 9; j++) {
+        const start = p(0.14 + (0.85 * j) / 8),
+          angle = j * 2.399 + rng()
+        const out = new V(Math.cos(angle), rng() - 0.54, Math.sin(angle))
+          .addScaledVector(forward, 0.74)
+          .normalize()
+        const across = new V(-out.z, rng() - 0.5, out.x).normalize()
+        const length = (slender ? 0.25 : 0.31) + rng() * 0.23
+        const tint = 0.45 + rng() * 0.91
+        const leaf = [tint * (slender ? 1.22 : 0.97), tint, 0.72 * tint]
+        for (let k = 0; k < 3; k++) {
+          const s = k * 0.5
+          const stem = start.clone().addScaledVector(out, length * s)
+          stem.y += Math.sin(s * Math.PI) * 0.052
+          const i = v(stem.clone().addScaledVector(across, -length * 0.24), leaf, 0.467, 0.685 - 0.636 * s, 4)
+          v(stem.clone().addScaledVector(across, length * 0.24), leaf, 0.829, 0.685 - 0.636 * s, 4)
+          if (k) strip(i - 2)
+        }
+      }
+    }
+  }
+  function triQuad(a, b, c, d) {
+    indices.push(a, b, c, b, d, c)
+  }
+  twig(new V(0, -0.055, 0), new V(0.062, 1, -0.04).normalize(), slender ? 2.45 : 1.88, 0.113, 3)
+  return geo()
+}
+
 export async function meadow(scene, w, u, budget) {
   if (!w.fields.length) return
   const rng = random(129),
-    [W, H] = pack(w.faces)
-  const patches = []
+    [W, H] = pack(w.faces),
+    patches = []
   const mat = new T.ShaderMaterial({
     side: T.DoubleSide,
     uniforms: u,
     vertexColors: true,
     vertexShader: `
-    uniform sampler2D baked;uniform float time;
+    uniform sampler2D baked;uniform float time,level;
     attribute vec2 rootUv;
-    attribute float range;
-    uniform float level;
-    varying vec3 tint; varying float depth;
+    attribute vec3 detail;
+    varying vec3 tint,tex;varying float depth;
     void main(){
       vec3 world=(instanceMatrix*vec4(position,1.)).xyz;
       float height=world.y;
-      float radius=distance(instanceMatrix[3].xz,cameraPosition.xz);
-      if(range>0.){
-        float falloff=1.-smoothstep(range-3.8,range,radius);
-        world.y=world.y*falloff-.019*(1.-falloff);
-      }
       float wave=sin(time*1.35+world.z*1.9+world.x)*.55+sin(time*2.7+world.x*3.2)*.23;
-      world.x+=min(range>0.?.118:.066,height*height*.3)*wave*(level>4.5?1.:.28);
-      vec2 away=world.xz-cameraPosition.xz;
-      world.xz+=away*max(0.,1.-length(away)*1.6)*height*.88;
+      world.x+=min(detail.z<2.5?.081:.051,height*height*.3)*wave*(level>4.5?1.:.22);
       vec3 light=texture2D(baked,rootUv).rgb;
-      float occlusion=.21+.86*smoothstep(0.,.28,height);
-      if(range==0.)occlusion*=.69+.38*smoothstep(.6,2.4,height);
+      float occlusion=.25+.92*smoothstep(-.02,.23,height);
       vec3 hue=instanceColor;
-      if(color.r<.75 && (instanceColor.b<.18||instanceColor.r<.5))hue=vec3(.78,.89,.73);
-      tint=color*hue*(light*light*4.+vec3(.076,.083,.086))*occlusion;
-      tint*=.88+.12*sin(16.*world.x+5.*world.z+wave*.3);
+      if(detail.z>2.5){
+        occlusion*=.42+.68*smoothstep(.57,3.8,height);
+        light=mix(light,vec3(.59,.57,.49),.43*smoothstep(.2,2.,height));
+      }else if(detail.z<.5)hue=vec3(.85,.89,.73);
+      tint=color*hue*(light*light*4.+vec3(.063,.075,.066))*occlusion;
+      tint*=.91+.09*sin(16.*world.x+5.*world.z+wave*.3);
+      tex=detail;
       depth=distance(world,cameraPosition);
       gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
     }`,
     fragmentShader:
       sharedGLSL +
       `
-    varying vec3 tint;varying float depth;
-    void main(){gl_FragColor=vec4(haze(tint,depth),1.);}`,
+    varying vec3 tint,tex;varying float depth;
+    uniform sampler2D grassMap,daisyMap,barkMap,leavesMap;
+    void main(){
+      vec3 col=tint;
+      if(tex.z>.5){
+        vec4 photo;
+        if(tex.z<1.5)photo=texture2D(grassMap,tex.xy,-.75);
+        else if(tex.z<2.5)photo=texture2D(daisyMap,tex.xy,-.55);
+        else if(tex.z<3.5)photo=texture2D(barkMap,tex.xy);
+        else photo=texture2D(leavesMap,tex.xy,-.5);
+        if(photo.a<mix(.42,.22,smoothstep(2.,11.,depth)))discard;
+        if(tex.z<1.5)col*=photo.rgb*photo.rgb*vec3(.9,1.48,.78);
+        else if(tex.z<2.5){
+          float petal=smoothstep(.28,.65,photo.r);
+          col=mix(vec3(.39,.17,.019)*length(tint),tint*photo.r*photo.r*1.66,petal);
+        }else if(tex.z<3.5)col*=photo.rgb*photo.rgb*vec3(.62,.54,.42);
+        else col*=photo.rgb*photo.rgb*vec3(1.34,1.55,1.12);
+      }
+      gl_FragColor=vec4(haze(col,depth),1.);
+    }`,
   })
-  function tuft(flora) {
-    const points = [],
-      colors = [],
-      index = []
-    function vertex(x, y, z, c) {
-      points.push(x, y, z)
-      colors.push(...c)
-      return points.length / 3 - 1
-    }
-    const blades = flora ? 2 : 13
-    for (let i = 0; i < blades; i++) {
-      const a = i * 2.3999,
-        x = Math.cos(a),
-        z = Math.sin(a),
-        l = flora ? 0.002 : 0.139 * rng()
-      const h = flora ? 0.4 : 0.15 + rng() * 0.23,
-        bend = flora ? 0 : 0.036 + rng() * 0.154
-      const breadth = flora ? 0.005 : 0.005 + rng() * 0.008
-      const root = vertex(x * l - z * breadth, 0, z * l + x * breadth, [0.032, 0.059, 0.009])
-      vertex(x * l + z * breadth, 0, z * l - x * breadth, [0.05, 0.094, 0.014])
-      vertex(
-        x * (l + bend * 0.3) - z * breadth * 0.73,
-        h * 0.64,
-        z * (l + bend * 0.3) + x * breadth * 0.73,
-        [0.112, 0.218, 0.033],
-      )
-      vertex(
-        x * (l + bend * 0.3) + z * breadth * 0.73,
-        h * 0.64,
-        z * (l + bend * 0.3) - x * breadth * 0.73,
-        [0.062, 0.129, 0.027],
-      )
-      vertex(x * (l + bend), h, z * (l + bend), [0.32, 0.42, 0.072])
-      index.push(root, root + 1, root + 2, root + 1, root + 3, root + 2, root + 2, root + 3, root + 4)
-    }
-    if (flora) {
-      for (let j = 0; j < 6; j++) {
-        const a = j * 2.43,
-          x = Math.cos(a),
-          z = Math.sin(a),
-          h = 0.046 + j * 0.043
-        const i = vertex(0, h, 0, [0.035, 0.056, 0.009])
-        const tip = 0.094 - j * 0.008
-        vertex(x * tip * 0.5 - z * 0.017, h + 0.035, z * tip * 0.5 + x * 0.017, [0.063, 0.17, 0.038])
-        vertex(x * tip * 0.5 + z * 0.017, h + 0.035, z * tip * 0.5 - x * 0.017, [0.15, 0.269, 0.053])
-        vertex(x * tip, h + 0.026, z * tip, [0.197, 0.248, 0.041])
-        index.push(i, i + 1, i + 2, i + 1, i + 2, i + 3)
-      }
-      const cream = [1.6, 1.42, 1.2],
-        center = [1, 0.52, 0.026]
-      for (let j = 0; j < 11; j++) {
-        const a = (j * Math.PI) / 5.5,
-          x = Math.cos(a),
-          z = Math.sin(a)
-        const i = vertex(0, 0.403, 0, center)
-        vertex(x * 0.032 - z * 0.014, 0.405 + z * 0.014, z * 0.032 + x * 0.014, cream)
-        vertex(x * 0.032 + z * 0.014, 0.405 + z * 0.014, z * 0.032 - x * 0.014, cream)
-        vertex(x * 0.045 - z * 0.008, 0.418 + z * 0.016, z * 0.045 + x * 0.008, cream)
-        vertex(x * 0.045 + z * 0.008, 0.418 + z * 0.016, z * 0.045 - x * 0.008, cream)
-        index.push(i, i + 1, i + 2, i + 1, i + 2, i + 3, i + 3, i + 2, i + 4)
-      }
-    }
-    const geo = new T.BufferGeometry()
-    geo.setIndex(index)
-    geo.setAttribute('position', new T.Float32BufferAttribute(points, 3))
-    geo.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
-    return geo
-  }
-  function branches(species) {
-    const pos = [],
-      colour = [],
-      tri = []
-    function v(p, c) {
-      pos.push(...p.toArray())
-      colour.push(...c)
-      return pos.length / 3 - 1
-    }
-    const V = T.Vector3,
-      wood = [0.145, 0.091, 0.042]
-    function stem(a, b, r, depth) {
-      const forward = b.clone().sub(a).normalize()
-      const side = forward
-        .clone()
-        .cross(new V(1, 0, 0))
-        .normalize()
-      const up = forward.clone().cross(side)
-      const facets = depth > 1 ? 12 : 6
-      for (let j = 0; j <= facets; j++) {
-        const d = side
-          .clone()
-          .multiplyScalar(Math.cos((j * 2 * Math.PI) / facets))
-          .addScaledVector(up, Math.sin((j * 2 * Math.PI) / facets))
-        const bark = wood.map((c) => c * (0.86 + 0.36 * d.x - 0.19 * d.z))
-        const i = v(a.clone().addScaledVector(d, r), bark)
-        v(b.clone().addScaledVector(d, r * 0.595), bark)
-        if (j) tri.push(i - 2, i - 1, i, i, i - 1, i + 1)
-      }
-      if (depth) {
-        const forks = depth === 3 ? 5 : 3
-        for (let j = 0; j < forks; j++) {
-          const theta = j * 2.094 + rng() * 1.5
-          const vec = new V(Math.cos(theta), (species === 1 ? 0.59 : -0.32) + rng(), Math.sin(theta))
-            .addScaledVector(forward, species === 1 ? 1.45 : 0.85)
-            .normalize()
-          const begin = a.clone().lerp(b, 0.33 + (0.66 * j) / (forks - 1))
-          stem(
-            begin,
-            begin.clone().addScaledVector(vec, (0.42 + rng() * 0.27) * Math.sqrt(depth) * 0.86),
-            r * 0.59,
-            depth - 1,
-          )
-        }
-      } else {
-        for (let j = 0; j < 28; j++) {
-          const base = a.clone().lerp(b, j / 28)
-          const theta = j * 2.39
-          const out = new V(Math.cos(theta), rng() - 0.48, Math.sin(theta))
-          const across = new V(-out.z, rng() * 0.47, out.x)
-          const length = 0.072 + rng() * (species === 1 ? 0.16 : 0.106),
-            width = length * (species === 1 ? 0.163 : 0.316)
-          const color = 0.08 + 0.2 * rng()
-          const leaf = [color * (species === 1 ? 0.68 : 0.41), color, 0.021 + color * 0.07]
-          const i = v(
-            base,
-            leaf.map((c) => c * 0.36),
-          )
-          // Fold oval leaf pairs around a raised midrib with a drooping tip.
-          for (let k = 1; k <= 3; k++) {
-            const mid = base.clone().addScaledVector(out, (length * k) / 4)
-            mid.y += Math.sin((Math.PI * k) / 4) * 0.027
-            const s = width * Math.sin((Math.PI * k) / 4)
-            v(mid.clone().addScaledVector(across, -s), leaf)
-            mid.y += 0.012
-            v(
-              mid,
-              leaf.map((c) => c * 1.25),
-            )
-            mid.y -= 0.012
-            v(
-              mid.addScaledVector(across, s),
-              leaf.map((c) => c * 0.74),
-            )
-          }
-          v(base.addScaledVector(out, length), leaf)
-          tri.push(i, i + 1, i + 2, i, i + 2, i + 3)
-          for (const j of [1, 2, 4, 5]) tri.push(i + j, i + j + 1, i + j + 3, i + j + 1, i + j + 3, i + j + 4)
-          tri.push(i + 7, i + 8, i + 10, i + 8, i + 9, i + 10)
-        }
-      }
-    }
-    stem(new V(0, 0, 0), new V(0.11, species === 1 ? 1.54 : 1.04, -0.09), 0.068, 3)
-    const g = new T.BufferGeometry()
-    g.setIndex(tri)
-    g.setAttribute('position', new T.Float32BufferAttribute(pos, 3))
-    g.setAttribute('color', new T.Float32BufferAttribute(colour, 3))
-    return g
-  }
-  const geo = [tuft(false), tuft(true)],
+  const geo = [tuft(rng, false), tuft(rng, true)],
     o = new T.Object3D()
   for (const field of w.fields) {
     await budget()
     const patch = { field, meshes: [] }
     patches.push(patch)
     for (const flora of [0, 1]) {
-      const count = flora ? 254 : 1660,
+      const count = flora ? 244 : 1225,
         g = geo[flora].clone()
       const mesh = new T.InstancedMesh(g, mat, count)
       const roots = new Float32Array(count * 2),
         face = w.faces[field.floor]
       let i = 0
       for (let sample = 0; sample < count; sample++) {
-        const a = rng(),
-          b = rng(),
+        // Stratified sampling covers the ground without dense clumps beside empty squares.
+        const a = flora ? rng() : ((sample % 35) + rng()) / 35,
+          b = flora ? rng() : (Math.floor(sample / 35) + rng()) / 35,
           x = (a - 0.5) * S,
           z = (b - 0.5) * S
         const wx = x + field.x,
           wz = z + field.z,
           lush = growth(wx, wz)
         const large = Math.sin(wx * 1.72 + wz * 0.49) * Math.cos(wz * 1.13 + wx * 0.7)
-        const density = w.index === 3 ? T.MathUtils.smoothstep(lush + rng() * 0.26, 0.33, 1.35) : 1
+        const density = w.index === 3 ? T.MathUtils.smoothstep(lush + rng() * 0.52, 0.06, 1.1) : 1
+        if (w.entry && wz > w.entry.z - 0.68 && Math.abs(wx - w.entry.x) < 1.48) continue
         if (density < 0.1 || rng() > density + 0.25) continue
         if (w.index === 5 && Math.abs(wx - w.ex) < 1.32 && wz < w.bottom + 0.57 && wz > w.bottom - 6.82)
           continue
         if (w.index === 3 && w.blocks.some((b) => Math.abs(wx - b.x) < b.w && Math.abs(wz - b.z) < b.l))
           continue
-        const k = (0.54 + 0.71 * rng() + 0.23 * large) * (0.78 + 0.18 * lush) * (0.36 + 0.64 * density)
+        const k = (0.74 + 0.68 * rng() + 0.19 * large) * (1.01 + 0.105 * lush) * (0.44 + 0.56 * density)
         o.position.set(wx, -0.013, wz)
         o.rotation.set(0, 6.28 * rng(), 0)
-        o.scale.set(1, k, 1)
+        o.scale.set(flora ? 1 : 1.13, k, flora ? 1 : 1.13)
         if (flora) {
           o.rotation.z = (rng() - 0.5) * 0.51
-          o.scale.multiplyScalar(0.57 + rng() * 0.61)
+          o.scale.multiplyScalar(0.47 + rng() * 0.52)
         }
         o.updateMatrix()
         mesh.setMatrixAt(i, o.matrix)
         const c = new T.Color(0.7 + rng() * 0.35, 0.7 + rng() * 0.35, 0.62 + rng() * 0.42)
-        if (flora && large < 0.08) c.setRGB(1, 0.76, 0.045)
+        if (flora && large + rng() * 0.24 < 0.18) c.setRGB(1, 0.76, 0.045)
         if (flora && large < -0.47) c.setRGB(0.91, 0.065, 0.016)
         if (flora && large > 0.67) c.setRGB(0.42, 0.35, 1.02)
         if (!flora && large < -0.33) c.multiply(new T.Color(1.26, 0.87, 1.19))
@@ -260,9 +308,6 @@ export async function meadow(scene, w, u, budget) {
         continue
       }
       mesh.count = i
-      mesh.userData.total = i
-      const range = Float32Array.from({ length: i }, (_, j) => 7 + 14 * (1 - j / i) ** 2)
-      g.setAttribute('range', new T.InstancedBufferAttribute(range, 1))
       g.setAttribute('rootUv', new T.InstancedBufferAttribute(roots, 2))
       mesh.computeBoundingSphere()
       patch.meshes.push(mesh)
@@ -285,13 +330,13 @@ export async function meadow(scene, w, u, budget) {
     }
     if (!shrubs.length) continue
     await budget()
-    const g = branches(species)
+    const g = branches(rng, species)
     for (const s of shrubs) {
       await budget()
       const face = w.faces[s.field.floor]
       const geometry = g.clone()
       const roots = new Float32Array([(face.x + face.w * 0.5) / W, (face.y + face.h * 0.5) / H])
-      geometry.setAttribute('range', new T.InstancedBufferAttribute(new Float32Array(1), 1))
+
       geometry.setAttribute('rootUv', new T.InstancedBufferAttribute(roots, 2))
       const tree = new T.InstancedMesh(geometry, mat, 1)
       o.position.set(s.x, 0, s.z)
@@ -323,27 +368,10 @@ export async function meadow(scene, w, u, budget) {
     }
     g.dispose()
   }
-  // A floor patch behind two closed corners cannot be seen at walking height.
-  const neighborhoods = new Map()
-  return (p) => {
-    const room = '' + Math.round(p.x / S) + Math.round(p.z / S)
-    if (w.rooms[room] && !neighborhoods.has(room)) {
-      const nearby = new Map([[room, 0]])
-      for (const [id, d] of nearby)
-        if (d < 4) {
-          for (const next of w.rooms[id].links) if (next && !nearby.has(next)) nearby.set(next, d + 1)
-        }
-      neighborhoods.set(room, nearby)
-    }
-    const nearby = neighborhoods.get(room)
+  return (visible) => {
     for (const { field, meshes } of patches) {
-      const d = Math.hypot(field.x - p.x, field.z - p.z)
-      for (const o of meshes) {
-        o.visible = d < 25.7 && (field.kind === 'yard' || !nearby || nearby.has(field.id))
-        // Conservative bound. Only skip instances that have already faded underground.
-        const firstInvisible = 1 - Math.sqrt(Math.max(0, d - 4.62 - 7) / 14)
-        o.count = Math.ceil(o.userData.total * Math.max(0, firstInvisible))
-      }
+      const on = field.kind === 'yard' ? visible.has(w.f.end) : visible.has(field.id)
+      for (const mesh of meshes) mesh.visible = on
     }
   }
 }

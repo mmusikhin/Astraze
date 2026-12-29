@@ -1,0 +1,25 @@
+# ASTRAZE credits
+
+The architecture, floor layouts, props, writing, illustrations and shaders were made for ASTRAZE. The sound recordings and original score were generated with Sound. The game uses [Three.js](public/three-license.txt).
+
+## Photographic materials
+
+The following local maps are WebP encodings of [Poly Haven CC0 assets](https://polyhaven.com/en/license). The cutout textures combine the original diffuse and opacity maps. The park uses a reduced, tone-mapped panorama. The geometry is built in the game.
+
+| Local map in public/material | Source | Contributors |
+| --- | --- | --- |
+| park.webp | [Old Tree in City Park](https://polyhaven.com/a/old_tree_in_city_park) | Andreas Mischok |
+| metal.webp | [Green Metal Rust](https://polyhaven.com/a/green_metal_rust) | Rob Tuytel |
+| tiles.webp | [Dirty Tiles](https://polyhaven.com/a/dirty_tiles) | Matterfield and Jenelle van Heerden |
+| paint.webp | [Peeling Painted Wall](https://polyhaven.com/a/peeling_painted_wall) | Dimitrios Savva |
+| ground.webp | [Leafy Grass](https://polyhaven.com/a/leafy_grass) | Charlotte Baglioni |
+| grass.webp | [Grass Medium 01](https://polyhaven.com/a/grass_medium_01) | Rob Tuytel and Rico Cilliers |
+| daisy.webp | [Flower Gazania](https://polyhaven.com/a/flower_gazania) | James Ray Cock and Jenelle van Heerden |
+| leaves.webp and bark.webp | [Tree Small 02](https://polyhaven.com/a/tree_small_02) | Rico Cilliers |
+
+## Visual and engineering references
+
+- [Thomas Ricouard's Afterlight walkthrough](https://x.com/Dimillian/status/2131676819099361417/video/1) and [technical write-up](https://developers.openai.com/showcase/afterlight) informed the relationship between light, material colour, roughness and reflections.
+- [AstralPool ladder catalogue](https://www.fluidra.rs/pdfs/AstralPool_2020_EN.pdf#page=44), [NIBCO valve catalogue](https://assets.goblueteam.com/267/ITEM/DOC/NIBCO_NHDY0XE_Catalog.pdf#page=47), [Penco locker catalogue](https://www.pencoproducts.com/media/1094/lockercatalog_web.pdf#page=18) and [Ilco brass key blank](https://www.uhs-hardware.com/products/y1-br-yale-key-blank-ilco) informed the proportions of the fittings.
+
+No reference-game code, art or recordings are bundled.

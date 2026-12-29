@@ -1,5 +1,6 @@
+import { asset } from './materials.js'
 const sections = {
-  stone: [0, 0.3, 0.6, 0.9, 1.2],
+  stone: [0, 0.3, 0.6, 0.934, 1.2],
   pool: [1.13, 2.4, 3.46, 4.46, 5.46, 6.47, 7.53, 8.52],
   grass: [0.18, 1.27, 2.4, 3.47, 4.58, 5.72, 6.82, 8.06],
 }
@@ -52,7 +53,7 @@ export class Acoustics {
   async fetch(name) {
     const c = this.ctx
     try {
-      const data = await fetch('./' + name + '.ogg')
+      const data = await fetch(asset('./' + name + '.ogg'))
       const buffer = await c.decodeAudioData(await data.arrayBuffer())
       if (name === 'steps' || name === 'grass' || name === 'tile') {
         this.buffers[name] = buffer
@@ -94,7 +95,7 @@ export class Acoustics {
       sun: [0.11, 0.13, 0.16, 0.15, 0.157, 0.21],
     }
     this.master.gain.setTargetAtTime(this.volume, now, 0.04)
-    this.send.gain.setTargetAtTime([0.68, 0.56, 0.47, 0.23, 0.28, 0.05][i], now, 0.41)
+    this.send.gain.setTargetAtTime([0.68, 0.56, 0.29, 0.23, 0.28, 0.05][i], now, 0.41)
     for (const [name, { filter, node, bus }] of Object.entries(this.tracks)) {
       filter.frequency.setTargetAtTime(
         name === 'sun' ? [490, 865, 1630, 2300, 7600, 15000][i] : 14500,
@@ -154,26 +155,23 @@ export class Acoustics {
       const s = c.createBufferSource()
       s.buffer = buf
       const t = c.currentTime,
-        duration = water ? 0.58 : dry ? 0.29 : 0.37
-      const g = gain(c, this.fx, water ? 0.58 : dry ? 0.55 : 0.5)
+        duration = water ? 0.58 : dry ? 0.115 : 0.37
+      const g = gain(c, this.fx, water ? 0.58 : dry ? 0.64 : 0.5)
       g.gain.setTargetAtTime(0, t + duration * 0.62, duration * 0.095)
       s.playbackRate.value = (dry ? 0.945 : 1) + rand() * 0.113
       s.connect(g)
-      s.start(t, picks[this.last])
+      s.start(t, picks[this.last], duration)
       s.stop(t + duration)
     }
     if (!dry) this.tone(138 + rand() * 22, water ? 0.049 : 0.08, 0.14, 0.032, 53)
   }
   action(index, i, ok, open) {
     if (index === 2) {
-      const hz = [392, 494, 587][i]
-      for (const [r, v] of [
-        [1, 0.14],
-        [2.01, 0.066],
-        [2.76, 0.04],
-        [4.13, 0.027],
-      ])
-        this.tone(hz * r, v, 2.23)
+      this.friction(1470, 0.32, 0.13)
+      this.tone(94, 0.108, 0.2, 0.04, 48)
+      this.friction(290, 0.46, 1.8, 0.14)
+      this.tone(49, 0.078, 2.4, 0.15, 113)
+      this.friction(670, 0.14, 1.5, 0.46)
     } else if (index === 0) {
       for (let j = 0; j < 5; j++) {
         this.friction(860, 0.14, 0.24, j * 0.13)

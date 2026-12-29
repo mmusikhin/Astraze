@@ -62,7 +62,12 @@ export function architecture(world, uniforms) {
     uv = [],
     types = [],
     idx = [],
-    bounds = []
+    bounds = [],
+    smooth = [],
+    arc = [],
+    seams = new Map(),
+    edges = [],
+    mapping = []
   for (const q of world.faces) {
     const start = types.length
     idx.push(start, start + 1, start + 2, start + 2, start + 3, start)
@@ -70,6 +75,23 @@ export function architecture(world, uniforms) {
       const x = q.x + (i === 1 || i === 2 ? q.w : 0),
         y = q.y + (i >= 2 ? q.h : 0)
       uv.push(x / width, y / height)
+      // Joining only normals leaves a seam between two independent light charts.
+      // Resolve the irradiance on each side of a curved edge before interpolation.
+      const pt = q.p[i],
+        nn = q.corners?.[i]
+      const at = smooth.length
+      smooth.push((x + (i === 1 || i === 2 ? -0.5 : 0.5)) / width, (y + (i >= 2 ? -0.5 : 0.5)) / height, 0)
+      if (nn) {
+        const key = pt.map((v) => Math.round(v * 10000)).join()
+        const other = seams.get(key)
+        if (other != null) {
+          for (let j = 0; j < 2; j++)
+            [smooth[other + j], smooth[at + j]] = [smooth[at + j], smooth[other + j]]
+          smooth[at + 2] = smooth[other + 2] = 1
+        } else seams.set(key, at)
+      }
+      arc.push(nn ? (q.h <= 4 ? 1 : 2) : 0)
+      mapping.push(...(q.wrap?.[i] || [0, 0]))
       pos.push(...q.p[i])
       nrm.push(...(q.corners?.[i] || q.n))
       types.push(q.m)
@@ -81,6 +103,14 @@ export function architecture(world, uniforms) {
       )
     }
   }
+  // Tall cylinders interpolate the two neighboring charts along the full column.
+  for (let i = 0; i < arc.length; i += 4) {
+    for (let k = 0; k < 4; k++) {
+      const left = (i + (k >= 2 ? 3 : 0)) * 3,
+        right = (i + (k >= 2 ? 2 : 1)) * 3
+      edges.push(smooth[left], smooth[left + 1], smooth[right], smooth[right + 1])
+    }
+  }
   const geo = new T.BufferGeometry()
   geo.setIndex(idx)
   for (const [k, v, s] of [
@@ -88,14 +118,25 @@ export function architecture(world, uniforms) {
     ['normal', nrm, 3],
     ['uv', uv, 2],
     ['kind', types, 1],
+    ['mapping', mapping, 2],
+    ['columnEdges', edges, 4],
     ['bounds', bounds, 4],
+    ['seam', smooth, 3],
+    ['curve', arc, 1],
   ])
     geo.setAttribute(k, new T.Float32BufferAttribute(v, s))
   const mat = new T.ShaderMaterial({
     uniforms,
     side: T.DoubleSide,
     vertexShader: `
-    attribute float kind;
+    attribute float kind,curve;
+    attribute vec3 seam;
+    attribute vec4 columnEdges;
+    attribute vec2 mapping;
+    varying vec4 edgeUv;
+    varying vec3 wrapUv;
+    uniform sampler2D baked;
+    varying vec4 edgeLight;
     attribute vec4 bounds;
     varying vec4 limits;
     varying vec3 p,n;
@@ -103,6 +144,14 @@ export function architecture(world, uniforms) {
     varying float m;
     void main(){
       p=position;n=normal;m=kind;lm=uv;limits=bounds;
+      edgeLight=vec4(0.);
+      edgeUv=columnEdges;
+      wrapUv=vec3(mapping,curve);
+      if(curve>.5&&curve<1.5){
+        vec3 a=texture2D(baked,clamp(uv,bounds.xy,bounds.zw)).rgb;
+        vec3 b=texture2D(baked,seam.xy).rgb;
+        edgeLight=vec4(mix(a,b,.5*seam.z),1.);
+      }
       gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);
     }`,
     fragmentShader:
@@ -114,7 +163,11 @@ export function architecture(world, uniforms) {
     varying vec4 limits;
     uniform sampler2D baked;
     uniform float mirror;
-    uniform vec3 beacons[3], fault[6];
+    uniform vec3 fault[8];
+    varying vec4 edgeLight;
+    uniform sampler2D lampMap,tilesMap,paintMap,groundMap;
+    varying vec4 edgeUv;
+    varying vec3 wrapUv;
     vec2 ceramic(vec2 coord) {
       vec2 a=abs(fract(coord)-.5);
       vec2 fw=max(fwidth(coord),vec2(.0001));
@@ -126,44 +179,59 @@ export function architecture(world, uniforms) {
     }
     void main(){
       if(mirror>.5 && p.y<water-.008) discard;
-      if(m>6.5 && cameraPosition.z>p.z) discard;
-      float material=m>6.5?(level<2.5?0.:level>3.5&&level<4.5?3.:2.):m;
+      float material=m;
       vec3 eye=cameraPosition-p;
       float d=length(eye);
       vec3 v=eye/d;
       vec3 l=texture2D(baked,clamp(lm,limits.xy,limits.zw)).rgb;
+      l=mix(l,edgeLight.rgb,edgeLight.w);
+      if(wrapUv.z>1.5){
+        vec3 a=texture2D(baked,edgeUv.xy).rgb;
+        vec3 b=texture2D(baked,edgeUv.zw).rgb;
+        l=mix(l,mix(a,b,smoothstep(limits.x,limits.z,lm.x)),.5);
+      }
       l=4.*l*l;
       if(level<.5) {
         l*=vec3(.195,.215,.194);
         if(p.z>28.79 && p.x>=16. && p.x<22.3){
           l*=.24;
           // Slanted light through the east windows, including the transom and mullions.
-          float run=22.18-p.x;
+          float run=22.09-p.x;
           vec2 at=p.zy+vec2(-.34,.64)*run;
           float off=mod(at.x+3.2,6.4)-3.2;
           float softness=.025+run*.012;
           float windowMask=1.-smoothstep(1.05-softness,1.05+softness,abs(off));
-          windowMask*=1.-smoothstep(1.98-softness,1.98+softness,abs(at.y-2.65));
-          windowMask*=smoothstep(.01,.055+softness,abs(abs(off)-.598));
-          windowMask*=smoothstep(.012,.065+softness,abs(at.y-3.445));
+          windowMask*=1.-smoothstep(1.95-softness,1.95+softness,abs(at.y-2.81));
+          vec2 pane=(vec2(off,at.y-2.81)/vec2(2.24,3.98)+.5)*vec2(4.,6.);
+          vec2 mullion=abs(fract(pane+.5)-.5)*vec2(.56,.6633);
+          windowMask*=mix(.18,.93,smoothstep(.001,.036+softness,min(mullion.x,mullion.y)));
+          windowMask*=.72+.35*noise(at*.96);
           windowMask*=smoothstep(28.8,29.,at.x);
-          vec3 beam=at.x<28.8?vec3(.38,.72,.68):at.x<35.2?vec3(2.42,2.13,1.46):vec3(.46,.79,.78);
+          vec3 beam=at.x<28.8?vec3(.38,.72,.68):at.x<35.2?vec3(3.24,2.64,1.72):vec3(1.38,1.82,1.58);
           l+=beam*max(dot(n,normalize(vec3(1.,.64,-.34))),0.)*windowMask;
         }
       } else if(level<1.5)l*=.40;
-      else if(level<2.5)l*=.74;
+      else if(level<2.5)l*=.59;
       else if(level<3.5)l*=.7;
-      else if(level<4.5) l*=vec3(1.,.90,.84);
+      else if(level<4.5) l*=vec3(.87,.75,.70);
       else l*=.87;
       // Local ballast faults attenuate nearby reflected light as well as the diffuser.
-      if(level<3.5)for(int j=0;j<6;j++){
+      if(level<3.5)for(int j=0;j<8;j++){
         vec3 lamp=fault[j];
         vec2 delta=p.xz-lamp.xz;
         l*=1.-lamp.y*max(0.,1.-dot(delta,delta)*.072);
       }
       vec2 st=abs(n.y)>.75?p.xz:abs(n.x)>.7?p.zy:p.xy;
+      if(wrapUv.z>.5)st=wrapUv.xy;
       vec4 micro=texture2D(grain,st*.65);
       vec4 macro=texture2D(grain,st*.122);
+      vec2 worn=st*vec2(.235,.219);
+      vec3 chip=texture2D(paintMap,worn+.054*macro.gb).rgb;
+      float island=smoothstep(.33,.76,noise(st*.081)+.21*micro.r);
+      chip=mix(vec3(.536,.37,.31),chip,.16+.84*island);
+      float flake=smoothstep(.014,.19,.56-chip.r)+.35*smoothstep(.04,.23,chip.g-chip.r+.15);
+      float streaks=noise(st*vec2(2.4,.155)+micro.gb*.015);
+
       float grainV=texture2D(grain,st*3.).a;
       vec3 base=vec3(.78,.76,.69);
       float ao=1.,spec=0.;
@@ -177,7 +245,24 @@ export function architecture(world, uniforms) {
         else if(material<5.5)base=vec3(.65,.62,.54);
         else base=level>1.5&&level<2.5?vec3(.68,.66,.54):vec3(.57,.48,.36);
         if(material>.5&&material<1.5&&level>.5&&level<1.5&&abs(mod(p.x+3.2,6.4)-3.2)<.18)base*=vec3(.12,.22,.33);
-        float dirt=mix(.36,.59,macro.r);
+        float dirt=mix(.28,.62,macro.r);
+        vec3 ceramicScan=texture2D(tilesMap,coord*.125).rgb;
+        base*=clamp(.65+ceramicScan.r*1.11+ceramicScan.g*.45,.45,1.18);
+        if(material<.5 && abs(n.y)<.2 && edgeLight.w<.1) {
+          float line=floor(p.y/tile);
+          float sea=level<.5?6.:level<1.5?9.:8.;
+          if(line==sea||line==sea-3.)base*=level<.5?vec3(.18,.43,.45):level<1.5?vec3(.18,.44,.68):vec3(.35,.47,.29);
+          if(line>sea && level<.5){
+            float oldPaint=smoothstep(.022,.24,p.y-(sea+1.)*tile-.13*streaks);
+            base=mix(base,vec3(.62,.67,.59)*(.27+chip.rrr*1.21),oldPaint);
+            edge=mix(edge,vec2(1.,0.),oldPaint);
+          }
+          float run=exp(-abs(p.y-(sea-.2)*tile)*.72);
+        streaks*=smoothstep(.15,.55,macro.r+.27*micro.r);
+          float scale=smoothstep(.46,.88,.36*micro.r+.43*streaks+.29*macro.r)*run;
+          base=mix(base,vec3(.16,.073,.03),scale*.7);
+          base*=1.-.33*flake*(.25+run);
+        }
         base*=mix(dirt,1.,edge.x)*(1.+tileNoise*.135+(micro.r-.5)*.09+edge.y*.065+.045*(grainV-.5));
         if(level>2.5 && level<3.5 && material>5.5 && p.y<.02){
           float x=p.x,z=p.z;
@@ -185,31 +270,33 @@ export function architecture(world, uniforms) {
             +.47*sin(z*1.8+x*1.69)+.19*sin(4.5*x-3.85*z);
           float damp=growth+.43*(micro.r-.5)+.19*(grainV-.5)+(.5-edge.x)*.18;
           base*=1.-.39*smoothstep(-.05,.73,damp);
-          base=mix(base,mix(vec3(.036,.039,.013),vec3(.14,.155,.037),micro.r*grainV),smoothstep(.46,.93,damp));
+          vec3 moss=texture2D(groundMap,p.xz*.4).rgb;
+          base=mix(base,moss*moss*vec3(.55,.65,.36),smoothstep(.32,.89,damp));
         }
         if(material<.5){
           float wet=exp(-abs(p.y-water)*3.);
           base*=1.-wet*(.12+macro.r*.18);
           float stain=smoothstep(.57,.82,micro.r*.39+macro.r*.55+grainV*.12);
           base*=1.-vec3(.25,.19,.09)*stain*(.3+wet);
-          if(level>.5 && level<1.5 && abs(n.y)<.2 && abs(p.y-1.11)<.095)
-            base*=vec3(.17,.43,.61);
+
           vec3 b=normalize(n+vec3(micro.g-.5,micro.b-.5,micro.r-.5)*.046);
           float fres=pow(1.-clamp(dot(b,v),0.,1.),4.);
           spec=(.016+.30*fres)*edge.x;
           vec3 rv=reflect(-v,b);
-          for(int i=0;i<3;i++){
-            vec3 delta=beacons[i]-p;
-            float shininess=max(0.,dot(rv,normalize(delta)));
-            spec+=pow(shininess,80.)*6./(3.+dot(delta,delta))*(.38+edge.x);
-          }
+          vec2 cell=floor(p.xz/6.4+.5);
+          vec4 lamp=texture2D(lampMap,(cell+.5)/7.);
+          vec3 delta=lamp.xyz-p;
+          float shininess=max(0.,dot(rv,normalize(delta)));
+          float local=1.-smoothstep(2.5,3.2,max(abs(p.x-cell.x*6.4),abs(p.z-cell.y*6.4)));
+          spec+=pow(shininess,59.)*11./(3.+dot(delta,delta))*(.38+edge.x)*max(0.,lamp.w)*local;
         }
         if(material>4.5&&material<5.5)base*=.94+.12*grainV;
       }else if(material<3.5){
         base=material>2.5?vec3(.89,.74,.69):level>4.5?vec3(.92,.9,.82):vec3(.82,.71,.55);
         float uneven=.87+.1*micro.r+.08*macro.r+.13*(grainV-.5)+.07*(micro.a-.5);
         float wear=smoothstep(.57,.87,macro.r+micro.r*.16+grainV*.03);
-        base*=uneven*(1.-wear*.19);
+        base*=uneven*(1.-wear*.19)*(.56+chip.r*.82);
+        base*=1.-(.31+.36*(1.-smoothstep(.1,2.2,p.y)))*flake;
         if(level>4.5&&abs(n.y)<.2){
           vec2 coords=vec2(st.x/.85+mod(floor(st.y/.425),2.)*.5,st.y/.425);
           base*=.91+.09*ceramic(coords).x;
@@ -217,8 +304,8 @@ export function architecture(world, uniforms) {
         if(level<3.5&&p.y<.122)base=vec3(.135,.076,.044);
         ao=.72+.28*smoothstep(0.,.72+macro.r,p.y);
       }else{
-        base=mix(vec3(.027,.047,.013),vec3(.143,.19,.043),micro.r*macro.r*1.35);
-        base*=.5+grainV*.7+micro.a*.39;
+        vec3 sod=texture2D(groundMap,p.xz*.38).rgb;
+        base=sod*sod*vec3(.27,.53,.17)*(.48+macro.r);
       }
       if(water>.01 && !(level>1.5 && p.y>.285)){
         float fall=exp(-max(0.,p.y-water)*1.4);
@@ -244,10 +331,10 @@ export function architecture(world, uniforms) {
         float fog=0.;
         for(int i=0;i<10;i++){
           vec3 pos=mix(p,cameraPosition,(float(i)+grainV)*.1);
-          vec2 strike=pos.zy+vec2(-.34,.64)*(22.18-pos.x);
-          fog+=(1.-smoothstep(.84,1.34,abs(strike.x-32.)))*(1.-smoothstep(1.59,2.1,abs(strike.y-2.65)));
+          vec2 strike=pos.zy+vec2(-.34,.64)*(22.09-pos.x);
+          fog+=(1.-smoothstep(.84,1.34,abs(strike.x-32.)))*(1.-smoothstep(1.59,2.1,abs(strike.y-2.81)));
         }
-        color+=vec3(.011,.009,.0058)*fog*d*.15;
+        color+=vec3(.031,.024,.011)*fog*d*.16;
       }
       color=haze(color,d);
       if(level>4.5 && p.z< -9.){

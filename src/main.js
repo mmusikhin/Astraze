@@ -2,7 +2,7 @@ import { View } from './render.js'
 import { Acoustics } from './audio.js'
 import { makeWorld } from './world.js'
 import { floors, point, route, S } from './layout.js'
-import { act, checkpoint, clear, spawn, target, tick } from './play.js'
+import { act, checkpoint, clear, cross, spawn, target, tick } from './play.js'
 
 const el = (id) => document.getElementById(id)
 const canvas = el('world'),
@@ -37,6 +37,8 @@ let w,
   p,
   view,
   nextFloor,
+  previousFloor,
+  historyByFloor = {},
   mode = 'home',
   returnTo = 'home',
   loading = true,
@@ -62,7 +64,8 @@ function error(e) {
 }
 function remember() {
   if (!w || !p || loading || !['play', 'pause'].includes(mode)) return
-  save = checkpoint(w, p)
+  historyByFloor[w.index] = { done: p.done.slice(), turns: p.turns.slice() }
+  save = { ...checkpoint(w, p), floors: historyByFloor }
   write(savedKey, save)
 }
 function setMode(to) {
@@ -110,10 +113,11 @@ function resize() {
   if (!view) return
   view.scale = prefs.quality === 'low' ? 0.65 : 1
   view.resize()
-  if (nextFloor) {
-    nextFloor.view.scale = view.scale * 0.79
-    nextFloor.view.resize(true)
-  }
+  for (const n of [nextFloor, previousFloor])
+    if (n) {
+      n.view.scale = view.scale * 0.72
+      n.view.resize(true)
+    }
   autoLabel()
   qualityTime = 0
   slowFrames = 0
@@ -145,7 +149,10 @@ function notify(text, seconds = 4) {
 function chapter() {
   chapterTime = 4.5
   el('chapter').textContent = w.f.name
-  notify(w.f.task, 7)
+  notify(
+    w.index !== 5 && clear(w, p) ? 'Stair gate open. Press H for directions.' : w.f.task,
+    w.index === 1 ? 10 : 7,
+  )
   controlTime = w.index === 0 ? 10 : 0
 }
 function pause() {
@@ -209,13 +216,14 @@ function renderScene() {
       1 / 60,
       true,
     )
-  } else view.draw(p, worldTime, 1 / 60, false, nextFloor)
+  } else view.draw(p, worldTime, 1 / 60, false, adjacent())
 }
 async function load(index, snapshot = null) {
   loading = true
-  const staged = nextFloor
-  nextFloor = null
-  if (staged) staged.promise.finally(() => staged.view.dispose())
+  retire(nextFloor)
+  retire(previousFloor)
+  nextFloor = previousFloor = null
+  historyByFloor = snapshot?.floors || {}
   const world = makeWorld(index)
   await view.load(world)
   w = world
@@ -226,6 +234,14 @@ async function load(index, snapshot = null) {
   helpTime = 0
   sound.level = index
   sound.mix()
+  // Keep the loading fade up when resuming directly on a threshold.
+  if (snapshot && w.index < 5 && p.z < w.bottom + 0.4 && clear(w, p)) {
+    stageFloor()
+    await nextFloor.promise
+  } else if (snapshot && w.entry && w.entry.z - p.z < 1.6) {
+    stageFloor(true)
+    await previousFloor.promise
+  }
   renderScene()
   loading = false
   lastTime = 0
@@ -243,7 +259,7 @@ async function start(fresh = false) {
   const resume = fresh ? null : save
   setMode('play')
   capture()
-  if (resume && resume.index !== 0) {
+  if (resume && (resume.index !== 0 || resume.floors?.[1])) {
     el('fade').style.opacity = 1
     await load(resume.index, resume)
     el('fade').style.opacity = 0
@@ -253,6 +269,7 @@ async function start(fresh = false) {
     helpTime = 0
   }
   if (mode !== 'play') return
+  if (w.entry) stageFloor(true)
   chapter()
   remember()
   if (resume && clear(w, p) && w.index !== 5) notify('Find the open stairs.')
@@ -263,18 +280,26 @@ function resume() {
   capture()
   lastTime = 0
 }
-// Prepare the next room during exploration. The five interior thresholds
-// preserve the live camera, held keys, gait and velocity across the coordinate change.
-function stageFloor() {
-  if (nextFloor || w.index === 5) return
-  const world = makeWorld(w.index + 1)
-  const staged = (nextFloor = {
-    w: world,
-    p: spawn(world),
-    view: new View(canvas, view.renderer),
-    ready: false,
-  })
-  staged.view.scale = view.scale * 0.79
+// Only adjacent floors own live graphics resources. All visited puzzles persist.
+function retire(n) {
+  if (n) n.promise.then(() => n.view.dispose())
+}
+function adjacent() {
+  if (!w.entry) return nextFloor
+  if (p.z > w.entry.z - 6) return previousFloor
+  if (p.z < w.bottom + 6) return nextFloor
+  return Math.cos(p.yaw) < 0 ? previousFloor : nextFloor
+}
+function stageFloor(back = false) {
+  const index = w.index + (back ? -1 : 1)
+  if (!floors[index] || (back ? previousFloor : nextFloor)) return
+  const world = makeWorld(index)
+  const progress =
+    historyByFloor[index] || (back ? { done: world.goals.map(() => true), turns: [4, 4, 4] } : null)
+  const staged = { w: world, p: spawn(world, progress), view: new View(canvas, view.renderer), ready: false }
+  if (back) previousFloor = staged
+  else nextFloor = staged
+  staged.view.scale = view.scale * 0.72
   staged.view.resize(true)
   staged.promise = staged.view
     .load(world, true)
@@ -282,14 +307,14 @@ function stageFloor() {
       staged.ready = true
     })
     .catch((e) => {
-      if (nextFloor === staged) error(e)
+      if (nextFloor === staged || previousFloor === staged) error(e)
     })
 }
-async function climb() {
+async function climb(back = false) {
   if (mode !== 'play') return
   chapterTime = noticeTime = controlTime = helpTime = 0
   el('prompt').textContent = ''
-  if (w.index === 5) {
+  if (!back && w.index === 5) {
     setMode('climb')
     el('fade').style.transitionDuration = '.7s'
     el('fade').style.opacity = 1
@@ -300,19 +325,18 @@ async function climb() {
     el('fade').style.opacity = 0
     return
   }
-  stageFloor()
-  if (!nextFloor.ready) {
-    p.z = w.landing + 0.04
+  stageFloor(back)
+  const n = back ? previousFloor : nextFloor
+  if (!n.ready) {
+    p.z = back ? w.entry.z - 0.04 : w.landing + 0.04
     view.draw(p, worldTime, 1 / 60, false)
     return
   }
-  const old = view,
-    n = nextFloor
+  remember()
+  const old = { w, p, view, ready: true, promise: Promise.resolve() }
   const { dx, dz, bob, sway, roll, nod, inertia, step, yaw, pitch, distance, elapsed } = p
   Object.assign(n.p, {
-    x: n.p.x + p.x - w.ex,
-    z: n.p.z + 1.15 + p.z - w.landing,
-    y: p.y - w.base - 2.56,
+    ...cross(w, n.w, p),
     dx,
     dz,
     bob,
@@ -329,11 +353,14 @@ async function climb() {
   w = n.w
   p = n.p
   view = n.view
-  nextFloor = null
-  view.scale = old.scale
+  retire(back ? nextFloor : previousFloor)
+  nextFloor = back ? old : null
+  previousFloor = back ? null : old
+  view.scale = old.view.scale
   view.resize()
   view.preview.setSize(1, 1)
-  old.dispose()
+  old.view.scale = view.scale * 0.72
+  old.view.resize(true)
   sound.level = w.index
   sound.mix()
   nextCue = worldTime + 2
@@ -374,7 +401,7 @@ function hint() {
     direction +
     '  /  ' +
     (targets.length
-      ? ['Valve', 'Brass key', 'Bell', 'Breaker', 'Landscape'][w.index]
+      ? ['Valve', 'Brass key', 'Drain pump', 'Breaker', 'Landscape'][w.index]
       : w.index === 5
         ? 'Exit'
         : 'Stairs')
@@ -433,7 +460,13 @@ function footfall(type) {
   sound.step(type)
   if (type === 'pool') {
     const foot = Math.floor(p.step) % 2 ? 0.135 : -0.135
-    view.splash(p.x + p.dx * 0.18 + Math.cos(p.yaw) * foot, p.z + p.dz * 0.18 - Math.sin(p.yaw) * foot, 1.14)
+    view.splash(
+      p.x + p.dx * 0.18 + Math.cos(p.yaw) * foot,
+      p.z + p.dz * 0.18 - Math.sin(p.yaw) * foot,
+      p.dx,
+      p.dz,
+      Math.sign(foot),
+    )
   }
 }
 function frame(now) {
@@ -457,12 +490,20 @@ function frame(now) {
     return
   }
   worldTime += dt
-  if (w.index < 5 && !nextFloor && (chapterTime < 2.8 || clear(w, p))) stageFloor()
+  if (w.entry && !previousFloor && (p.z > 20 || chapterTime < 2)) stageFloor(true)
+  // Avoid two concurrent batches of uploads after restoring a mid-game save.
+  if (
+    w.index < 5 &&
+    !nextFloor &&
+    ((chapterTime < 2.8 && (!previousFloor || previousFloor.ready)) || clear(w, p))
+  )
+    stageFloor()
   adapt(elapsed)
   const count = Math.ceil(dt * 90)
   for (let j = 0; j < count; j++) {
-    if (tick(w, p, keys, dt / count, prefs.motion, footfall) === 'exit') {
-      climb().catch(error)
+    const crossing = tick(w, p, keys, dt / count, prefs.motion, footfall)
+    if (crossing) {
+      climb(crossing === 'back').catch(error)
       return
     }
   }
@@ -484,12 +525,22 @@ function frame(now) {
   noticeTime -= dt
   helpTime -= dt
   if (helpTime > 0) notify(hint(), 0.08)
+  else if (w.index === 1 && !p.done[0] && noticeTime <= 0) {
+    const g = w.goals[0]
+    const d = Math.hypot(g.x - p.x, g.z - p.z)
+    if (d < 5.6 && !target(w, p))
+      notify('The key is clipped to the red life ring. Move closer and face it.', 0.2)
+    else if (d > 5.6 && Math.floor(worldTime) % 60 === 37)
+      notify('Find the red life ring. Press H for directions.', 5)
+  }
   el('controls').classList.toggle('show', controlTime > 0)
   el('chapter').classList.toggle('show', chapterTime > 0)
   el('notice').classList.toggle('show', noticeTime > 0)
-  const prompt = target(w, p)?.text || ''
+  const focused = target(w, p)
+  const prompt =
+    focused && w.index === 1 && p.pitch > -0.37 ? 'Take brass key on the ring below' : focused?.text || ''
   if (el('prompt').textContent !== prompt) el('prompt').textContent = prompt
-  view.draw(p, worldTime, dt, false, nextFloor)
+  view.draw(p, worldTime, dt, false, adjacent())
 }
 async function init() {
   view = new View(canvas)

@@ -1,0 +1,435 @@
+import * as T from 'three'
+import { random } from './layout.js'
+
+// Uneven overlapping marker strokes. Transparent gaps let the tile and grout show through.
+export function scribble(type, seed, right) {
+  const c = document.createElement('canvas'),
+    q = c.getContext('2d', { willReadFrequently: true }),
+    rng = random(seed * 773 + 22)
+  c.width = 640
+  c.height = 512
+  const tau = Math.PI * 2
+  const ink = type.startsWith('key') ? '#661a0d' : type === 'scratch' && seed % 3 ? '#3b1009' : '#060f12'
+  q.lineCap = 'round'
+  q.lineJoin = 'round'
+  q.strokeStyle = q.fillStyle = ink
+  q.translate(320, 256)
+  q.rotate((rng() - 0.5) * 0.177)
+  q.translate(-320, -256)
+  function pen(points, thickness = 7, repeats = 3) {
+    for (let i = 0; i < repeats; i++) {
+      q.lineWidth = (0.32 + rng() * 0.68) * thickness
+      q.globalAlpha = 0.38 + rng() * 0.42
+      q.beginPath()
+      for (const [x, y] of points) q.lineTo(x + (rng() - 0.5) * thickness, y + (rng() - 0.5) * thickness)
+      q.stroke()
+    }
+  }
+  function drip(x, y, h) {
+    pen(
+      [
+        [x, y],
+        [x + 2, y + h * 0.32],
+        [x, y + h],
+        [x + 1, y + h - 5],
+      ],
+      2.2,
+    )
+    q.beginPath()
+    q.ellipse(x, y + h, 1.9, 4, 0, 0, 6.29)
+    q.fill()
+  }
+  if (type === 'eye') {
+    const a = [],
+      b = []
+    for (let i = 0; i <= 26; i++) {
+      const u = i / 26,
+        x = 82 + u * 438,
+        v = Math.sin(u * Math.PI)
+      a.push([x, 250 - 121 * v - 21 * u + rng() * 5])
+      b.push([x, 245 + 65 * v - 19 * u + rng() * 6])
+      if (i % 2 === 1) {
+        const [x, y] = a.at(-1)
+        pen(
+          [
+            [x, y],
+            [x + (u - 0.57) * 103, y - 25 - rng() * 53],
+          ],
+          3,
+          2,
+        )
+      }
+    }
+    pen(a, 12, 5)
+    pen(b, 5)
+    pen(
+      a.map(([x, y]) => [x + 14, y - 19]),
+      3,
+      2,
+    )
+    pen(
+      b.map(([x, y]) => [x, y + 21]),
+      3,
+      1,
+    )
+    for (let j = 0; j < 90; j++) {
+      const x = rng() - 0.5,
+        r = Math.sqrt(1 - 4 * x * x)
+      pen(
+        [
+          [300 + 147 * x, 156 - 13 * r],
+          [287 + x * 122, 225],
+          [291 + x * 66, 273 + 74 * r],
+        ],
+        6,
+        2,
+      )
+    }
+    drip(294, 321, 117)
+    drip(313, 285, 87)
+    drip(101, 245, 31)
+    drip(438, 272, 74)
+    pen(
+      [
+        [460, 351],
+        [508, 327],
+        [555, 350],
+        [512, 376],
+        [460, 351],
+      ],
+      4,
+    )
+    pen(
+      [
+        [506, 343],
+        [514, 358],
+      ],
+      10,
+    )
+  } else if (type === 'up') {
+    for (const stroke of [
+      [
+        [227, 113],
+        [162, 108],
+        [151, 213],
+        [211, 201],
+      ],
+      [
+        [145, 156],
+        [205, 150],
+      ],
+      [
+        [237, 96],
+        [308, 197],
+      ],
+      [
+        [308, 101],
+        [227, 208],
+      ],
+      [
+        [343, 96],
+        [336, 193],
+      ],
+      [
+        [366, 95],
+        [476, 88],
+      ],
+      [
+        [420, 80],
+        [404, 199],
+      ],
+      [
+        [244, 248],
+        [250, 331],
+        [278, 353],
+        [308, 336],
+        [328, 233],
+      ],
+      [
+        [351, 334],
+        [356, 224],
+        [407, 220],
+        [429, 242],
+        [412, 271],
+        [354, 279],
+      ],
+      [
+        [266, 391],
+        [264, 412],
+      ],
+      [
+        [316, 380],
+        [315, 403],
+      ],
+      [
+        [235, 424],
+        [273, 453],
+        [305, 444],
+        [339, 410],
+      ],
+      [
+        [474, 313],
+        [519, 202],
+        [538, 112],
+      ],
+      [
+        [478, 176],
+        [539, 106],
+        [562, 203],
+      ],
+    ])
+      pen(stroke, 8)
+    drip(152, 209, 71)
+    drip(317, 401, 23)
+  } else if (type === 'wake') {
+    // A warning left at the old high-water mark.
+    const strokes = [
+      [
+        [93, 91],
+        [90, 218],
+        [136, 199],
+        [161, 159],
+        [150, 109],
+        [94, 93],
+      ],
+      [
+        [257, 88],
+        [192, 87],
+        [185, 212],
+        [251, 198],
+      ],
+      [
+        [180, 146],
+        [230, 144],
+      ],
+      [
+        [338, 69],
+        [284, 80],
+        [277, 197],
+        [335, 194],
+      ],
+      [
+        [273, 136],
+        [321, 136],
+      ],
+      [
+        [372, 201],
+        [379, 70],
+        [420, 68],
+        [448, 93],
+        [425, 132],
+        [374, 142],
+      ],
+      [
+        [503, 54],
+        [496, 145],
+      ],
+      [
+        [497, 172],
+        [498, 179],
+      ],
+    ]
+    for (const s of strokes) pen(s, 9)
+    for (let j = 0; j < 3; j++) {
+      const points = []
+      for (let i = 0; i < 46; i++)
+        points.push([65 + i * 11, 281 + 13 * Math.cos(i * 0.52) - 1.21 * i + 34 * j])
+      pen(points, j ? 4 : 9)
+    }
+    drip(191, 215, 41)
+    drip(416, 334, 113)
+  } else if (type === 'stair') {
+    pen(
+      [
+        [85, 371],
+        [183, 368],
+        [178, 306],
+        [256, 308],
+        [265, 236],
+        [334, 242],
+        [333, 188],
+        [422, 195],
+        [427, 126],
+        [513, 123],
+      ],
+      9,
+    )
+    pen(
+      [
+        [146, 245],
+        [227, 142],
+        [344, 74],
+        [258, 85],
+        [345, 74],
+        [313, 156],
+      ],
+      7,
+    )
+    for (let i = 0; i < 5; i++)
+      pen(
+        [
+          [281 + i * 41, 331 - i * 14],
+          [275 + i * 41, 357 - i * 14],
+        ],
+        5,
+      )
+    drip(178, 361, 61)
+  } else if (type === 'sun') {
+    const circle = []
+    for (let j = 0; j < 34; j++) {
+      const a = (j * tau) / 32
+      circle.push([300 + 85 * Math.cos(a), 217 + 80 * Math.sin(a)])
+      if (j % 2 === 0)
+        pen(
+          [
+            [300 + 113 * Math.cos(a), 217 + 108 * Math.sin(a)],
+            [300 + (172 + rng() * 54) * Math.cos(a), 217 + 176 * Math.sin(a)],
+          ],
+          6,
+        )
+    }
+    pen(circle, 7)
+    pen(
+      [
+        [254, 203],
+        [255, 224],
+      ],
+      8,
+    )
+    pen(
+      [
+        [337, 201],
+        [339, 217],
+      ],
+      8,
+    )
+    pen(
+      [
+        [267, 249],
+        [293, 266],
+        [315, 251],
+        [322, 244],
+      ],
+      6,
+    )
+    drip(295, 299, 113)
+  } else if (type === 'keyTrail' || type === 'keyDrop') {
+    const x = right ? 1 : -1
+    pen(
+      [
+        [168, 175],
+        [185, 135],
+        [232, 123],
+        [275, 148],
+        [285, 188],
+        [253, 222],
+        [207, 228],
+        [176, 201],
+        [168, 175],
+      ],
+      13,
+    )
+    pen(
+      [
+        [281, 175],
+        [476, 156],
+        [478, 213],
+        [447, 214],
+        [443, 182],
+        [408, 190],
+        [411, 229],
+        [383, 228],
+        [378, 178],
+        [275, 199],
+      ],
+      11,
+    )
+    if (type === 'keyDrop') {
+      pen(
+        [
+          [322, 265],
+          [308, 364],
+          [310, 455],
+        ],
+        13,
+      )
+      pen(
+        [
+          [230, 365],
+          [310, 455],
+          [397, 371],
+        ],
+        12,
+      )
+    } else {
+      pen(
+        [
+          [320 - x * 173, 345],
+          [291, 334],
+          [320 + x * 199, 332],
+        ],
+        12,
+      )
+      pen(
+        [
+          [320 + x * 118, 258],
+          [320 + x * 205, 333],
+          [320 + x * 122, 399],
+        ],
+        12,
+      )
+    }
+    drip(198, 216, 49)
+    drip(474, 203, 26)
+  } else {
+    for (let i = 0; i < 2 + (seed % 2); i++) {
+      const x = 77 + i * 164
+      for (let j = 0; j < 4; j++)
+        pen(
+          [
+            [x + j * 32, 136 + rng() * 34],
+            [x + j * 32 - 13, 269 + rng() * 29],
+          ],
+          6,
+        )
+      pen(
+        [
+          [x - 25, 244],
+          [x + 138, 175],
+        ],
+        9,
+      )
+    }
+    if (seed % 2)
+      pen(
+        [
+          [144, 347],
+          [217, 363],
+          [356, 343],
+          [487, 351],
+        ],
+        3,
+      )
+    else
+      pen(
+        [
+          [445, 321],
+          [449, 367],
+          [421, 391],
+          [443, 403],
+          [476, 405],
+          [489, 362],
+        ],
+        4,
+      )
+  }
+  // One CPU pass instead of thousands of separate GPU commands for the abrasion.
+  const pixels = q.getImageData(0, 0, c.width, c.height)
+  for (let i = 3; i < pixels.data.length; i += 4)
+    if (pixels.data[i] && rng() < 0.28) pixels.data[i] *= 0.29 + rng() * 0.65
+  q.putImageData(pixels, 0, 0)
+  const m = new T.CanvasTexture(c)
+  m.colorSpace = T.SRGBColorSpace
+  m.anisotropy = 4
+  return m
+}

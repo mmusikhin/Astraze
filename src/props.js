@@ -1,6 +1,8 @@
 import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
+import { hardware, glazing } from './finish.js'
+import { scribble } from './ink.js'
 import { decal } from './prints.js'
 import { drift, floatBody } from './buoyancy.js'
 import { random } from './layout.js'
@@ -9,7 +11,7 @@ import { RUN, STEP, N } from './world.js'
 const brass = 0xd6994e,
   steel = 0x9ca6a6,
   enamel = 0x354549,
-  red = 0xc02615
+  red = 0x9e2b1d
 const half = Math.PI * 0.5,
   tau = Math.PI * 2
 const bronze = 0x875b2b,
@@ -22,6 +24,7 @@ export async function decorate(scene, w, uniforms, budget) {
   const flat = new T.Group(),
     moving = new T.Group(),
     dynamic = [],
+    local = [],
     decals = new Map()
   scene.add(moving)
   const hemi = new T.HemisphereLight(
@@ -32,41 +35,12 @@ export async function decorate(scene, w, uniforms, budget) {
   const sun = new T.DirectionalLight(0xffeccd, index < 2 ? 1.16 : 2.21)
   sun.position.set(6, 9, 3)
   scene.add(hemi, sun)
-  const base = new T.MeshPhongMaterial({ vertexColors: true, shininess: 47, specular: 0x393e3d })
-  // A soft strip-light reflection, brushed highlights and mottled oxidation on the hardware.
-  base.onBeforeCompile = (shader) => {
-    shader.uniforms.grain = uniforms.grain
-    shader.vertexShader =
-      'varying vec3 fixture;\n' +
-      shader.vertexShader.replace(
-        '#include <begin_vertex>',
-        '#include <begin_vertex>\n fixture=(modelMatrix*vec4(position,1.)).xyz;',
-      )
-    shader.fragmentShader =
-      'varying vec3 fixture; uniform sampler2D grain;\n' +
-      shader.fragmentShader.replace(
-        '#include <opaque_fragment>',
-        `
-      vec3 reflected=inverseTransformDirection(reflect(-normalize(vViewPosition),normal),viewMatrix);
-      vec2 uvM=fixture.xy+vec2(fixture.z,fixture.z*.27);
-      float patina=texture2D(grain,uvM*.83).r;
-      float pits=texture2D(grain,uvM*1.72).a;
-      float bands=texture2D(grain,uvM*vec2(.4,10.)).r;
-      float facet=reflected.y+.043*(bands-.5);
-      float silver=smoothstep(.15,.55,diffuseColor.r+.21*diffuseColor.g);
-      float edge=pow(1.-abs(dot(normal,normalize(vViewPosition))),3.);
-      float stripe=exp(-abs(facet-.75)*46.)+.37*exp(-abs(facet-.14)*39.);
-      outgoingLight*=.79+.27*patina+.11*bands+.15*(pits-.5);
-      outgoingLight+=mix(vec3(.026),vec3(.22,.255,.27)+diffuseColor.rgb*.25,silver)*(.49*edge+stripe+.3*max(0.,facet));
-      outgoingLight*=.72+.28*smoothstep(0.,.26,fixture.y);
-      #include <opaque_fragment>
-    `,
-      )
-  }
+  const base = hardware(uniforms),
+    glass = glazing(uniforms)
   const lit = new T.MeshBasicMaterial({ vertexColors: true })
   const boxGeo = new T.BoxGeometry(),
     sphereGeo = new T.SphereGeometry(1, 32, 20),
-    cylGeo = new T.CylinderGeometry(1, 1, 1, 20)
+    cylGeo = new T.CylinderGeometry(1, 1, 1, 32)
   const yAxis = new T.Vector3(0, 1, 0)
   function group(parent, x, y, z, yaw = 0) {
     const g = new T.Group()
@@ -79,6 +53,7 @@ export async function decorate(scene, w, uniforms, budget) {
     const o = new T.Mesh(geo, glow ? lit : base)
     o.position.set(x, y, z)
     o.userData.tint = new T.Color(color)
+    o.userData.alloy = color === steel ? 1 : color === brass || color === bronze ? 2 : 0
     parent.add(o)
     return o
   }
@@ -98,7 +73,7 @@ export async function decorate(scene, w, uniforms, budget) {
       points.map((v) => new T.Vector3(...v)),
       closed,
     )
-    return part(g, new T.TubeGeometry(curve, Math.max(14, points.length * 4), r, 12, closed), 0, 0, 0, color)
+    return part(g, new T.TubeGeometry(curve, Math.max(18, points.length * 5), r, 20, closed), 0, 0, 0, color)
   }
   function anchor(g, x, y, z = -0.03, r = 0.061) {
     rod(g, [x, y, z - 0.012], [x, y, z + 0.016], r, steel)
@@ -149,6 +124,20 @@ export async function decorate(scene, w, uniforms, budget) {
         const c = new Float32Array(geo.attributes.position.count * 3)
         for (let i = 0; i < c.length; i += 3) o.userData.tint.toArray(c, i)
         geo.setAttribute('color', new T.BufferAttribute(c, 3))
+        if (o.material === base) {
+          const { x, z } = o.getWorldPosition(new T.Vector3())
+          const room = w.rooms['' + Math.round(x / 6.4) + Math.round(z / 6.4)] || w.rooms[f.end]
+          const q = w.faces[room.floor],
+            atlas = uniforms.baked.value.image
+          const v = new T.Vector3(
+            (q.x + q.w * 0.5) / atlas.width,
+            (q.y + q.h * 0.5) / atlas.height,
+            o.userData.alloy,
+          )
+          const channel = new Float32Array(c.length)
+          for (let j = 0; j < c.length; j += 3) v.toArray(channel, j)
+          geo.setAttribute('finish', new T.BufferAttribute(channel, 3))
+        }
       }
       if (!bins.has(o.material)) bins.set(o.material, [])
       bins.get(o.material).push(geo)
@@ -172,8 +161,38 @@ export async function decorate(scene, w, uniforms, budget) {
     }
     const a = 2 * Math.hypot(...light.u),
       b = 2 * Math.hypot(...light.v)
+    if (vertical) {
+      // A deep stone reveal, steel sash and glazing with a view beyond the wall.
+      const paint = 0x293734
+      const pane = new T.Mesh(new T.PlaneGeometry(a, b), glass)
+      pane.position.z = -0.131
+      g.add(pane)
+      for (const side of [-1, 1]) {
+        bevel(g, side * (a * 0.5 + 0.082), 0, -0.018, 0.183, b + 0.34, 0.321, 0.012, 0x939788)
+        bevel(g, 0, side * (b * 0.5 + 0.075), -0.01, a + 0.174, 0.167, 0.323, 0.012, 0xa0a28e)
+        box(g, side * (a * 0.5 - 0.024), 0, -0.07, 0.062, b, 0.141, paint)
+        box(g, 0, side * (b * 0.5 - 0.032), -0.062, a, 0.066, 0.148, paint)
+      }
+      for (let j = 1; j < 4; j++) {
+        const sx = a * (j / 4 - 0.5)
+        box(g, sx, 0, -0.091, j === 2 ? 0.06 : 0.025, b, 0.08, paint)
+        box(g, sx, 0, -0.037, 0.018, b, 0.042, 0x66716a)
+      }
+      for (let j = 1; j < 6; j++) {
+        const sy = b * (j / 6 - 0.5)
+        box(g, 0, sy, -0.082, a, j === 4 ? 0.075 : 0.03, 0.091, paint)
+        if (j === 4) bevel(g, 0, sy, -0.026, a, 0.024, 0.026, 0.004, 0x788079)
+      }
+      for (const sx of [-0.54, 0.54]) {
+        box(g, sx, b / 6, -0.012, 0.045, 0.147, 0.044, bronze)
+        rod(g, [sx, b / 6, 0.018], [sx + 0.084, b / 6 - 0.068, 0.051], 0.012, bronze)
+      }
+      bevel(g, 0, -b * 0.5 - 0.066, 0.091, a + 0.56, 0.114, 0.52, 0.014, 0xb5b5a3)
+      shade(g, 0, -b * 0.5 - 0.154, -0.166, a + 0.74, 0.27)
+      continue
+    }
     box(g, 0, 0, -0.045, a + 0.11, b + 0.11, 0.084, 0x687172)
-    const gain = vertical ? 6.6 : light.kind === 'strip' ? 1.1 : 3.85
+    const gain = light.kind === 'strip' ? 1.1 : 3.85
     const lightColor = new T.Color(...light.tint).multiplyScalar(gain)
     if (!light.flicker) box(g, 0, 0, 0.002, a, b, 0.023, lightColor, true)
     else {
@@ -184,22 +203,23 @@ export async function decorate(scene, w, uniforms, budget) {
       const id = faulty++,
         impulse = uniforms.fault.value[id]
       dynamic.push((p, t) => {
-        const phase = (t + id * 3.13) % (6.89 + id * 0.53)
+        // Local time drives each ballast even when the camera is stationary.
+        const phase = (t + id * 3.13) % (7.81 + id * 0.53)
+        const pulse = (start, end) =>
+          T.MathUtils.smoothstep(phase, start, start + 0.065) *
+          (1 - T.MathUtils.smoothstep(phase, end, end + 0.13))
         const sag =
-          0.58 * Math.exp(-((phase - 1.6) ** 2) / 0.024) + 0.37 * Math.exp(-((phase - 2.02) ** 2) / 0.007)
-        o.material.color.copy(lightColor).multiplyScalar(1 - 1.52 * sag)
-        impulse.y = sag
+          0.76 * pulse(1.15, 1.29) +
+          pulse(1.68, 2.52 + id * 0.045) +
+          0.79 * pulse(2.94 + id * 0.045, 3.06 + id * 0.045)
+        o.material.color.copy(lightColor).multiplyScalar(1 - 0.991 * sag)
+        impulse.y = 0.915 * sag
       })
-    }
-    if (vertical) {
-      for (const side of [-1, 1]) box(g, side * a * 0.267, 0, 0.026, 0.036, b, 0.04, steel)
-      box(g, 0, b * 0.2, 0.027, a, 0.046, 0.048, steel)
-      box(g, 0, -b * 0.5, 0.038, a + 0.26, 0.068, 0.23, 0xcbc8bb)
     }
   }
   async function floatRing(x, z, goal) {
     const g = group(moving, x, f.water + 0.03, z)
-    const afloat = floatBody(x, z, goal ? 0.36 : rng() * tau)
+    const afloat = floatBody(x, z, goal ? goal.dir : rng() * tau)
     const r = 0.356,
       tubeRadius = 0.112
     const fabric = goal ? 0xca4227 : index === 1 ? 0x2d6576 : 0x9e593c
@@ -231,9 +251,10 @@ export async function decorate(scene, w, uniforms, budget) {
     const tag = group(g, -0.356, 0.116, 0, half)
     const stamp = label(tag, 0, 0, 0, 0.133, 0.05, goal ? 'LIFE  08' : 'RESCUE', 'fabric')
     stamp.rotation.x = -half
-    // A forged key lies horizontally on a cork pad. The bow is linked to the strap.
+    // The cork float is held by two canvas loops. Its dark face silhouettes the blade.
     if (goal) {
-      bevel(g, 0, 0.113, 0.356, 0.27, 0.026, 0.097, 0.012, 0x9e6335)
+      bevel(g, 0, 0.112, 0.356, 0.303, 0.035, 0.126, 0.012, 0x855536)
+      bevel(g, 0, 0.133, 0.356, 0.292, 0.012, 0.12, 0.005, 0x142023)
       for (const s of [-1, 1]) {
         const theta = half - s * 0.33
         band(theta - 0.038, 0.076, 0.114, 0x483529)
@@ -259,35 +280,88 @@ export async function decorate(scene, w, uniforms, budget) {
     let key
     if (goal) {
       key = group(moving, 0, 0, 0)
-      const k = group(key, -0.065, 0.14, 0.356)
+      const k = group(key, -0.05, 0.143, 0.353)
       k.rotation.x = -half
-      torus(k, 0, 0, 0, 0.034, 0.0085, 0xf2bc59)
-      torus(k, 0, 0, 0, 0.024, 0.0025, bronze)
-      rod(k, [0.029, 0, 0], [0.17, 0, 0], 0.0105, brass)
-      rod(k, [0.031, 0, 0.008], [0.167, 0, 0.008], 0.0024, 0xffd888)
-      for (const a of [0.042, 0.051, 0.121, 0.129]) rod(k, [a, 0, 0], [a + 0.006, 0, 0], 0.0145, bronze)
-      for (const [a, b] of [
-        [0.14, 0.026],
-        [0.15, 0.016],
-        [0.161, 0.031],
-      ])
-        bevel(k, a, -b / 2, 0, 0.009, b, 0.014, 0.002, 0xe8a347)
-      torus(k, -0.043, 0, 0, 0.015, 0.0038, steel).rotation.x = 0.94
+      // Flat brass pin-tumbler blank with a punched bow, shoulder, bitting and milled ward.
+      const shape = new T.Shape()
+      const outline = [
+        [-43, -18],
+        [-28, -36],
+        [12, -36],
+        [32, -19],
+        [37, -19],
+        [37, -13],
+        [45, -13],
+        [51, -6],
+        [59, -14],
+        [68, -14],
+        [76, -3],
+        [86, -12],
+        [92, -12],
+        [103, -5],
+        [109, -12],
+        [119, -12],
+        [131, -4],
+        [135, 4],
+        [126, 11],
+        [39, 11],
+        [39, 20],
+        [30, 20],
+        [12, 36],
+        [-28, 36],
+        [-43, 18],
+      ]
+      shape.moveTo(-0.043, -0.018)
+      for (const [x, y] of outline) shape.lineTo(x * 0.001, y * 0.001)
+      shape.closePath()
+      const hole = new T.Path()
+      hole.absellipse(-0.023, 0, 0.009, 0.017, 0, tau, false)
+      shape.holes.push(hole)
+      part(
+        k,
+        new T.ExtrudeGeometry(shape, {
+          depth: 0.006,
+          bevelThickness: 0.001,
+          bevelSize: 0.001,
+          bevelSegments: 3,
+          curveSegments: 26,
+        }),
+        0,
+        0,
+        0,
+        brass,
+      )
+      for (const y of [0.003, 0.009]) {
+        box(k, 0.083, y, 0.0071, 0.091, 0.002, 0.0008, 0x6d4620)
+        box(k, 0.083, y - 0.0012, 0.0076, 0.091, 0.001, 0.001, brass)
+      }
+      torus(k, 0.006, 0, 0.007, 0.015, 0.0013, brass)
+      torus(k, -0.04, 0, 0.009, 0.019, 0.002, steel).rotation.x = 0.94
+      const tag = group(key, -0.148, 0.15, 0.354, 0.17)
+      bevel(tag, 0, 0, 0, 0.067, 0.018, 0.137, 0.008, 0xeeba55)
+      const id = label(tag, 0, 0.0095, 0, 0.116, 0.048, 'KEY 08', 'ivory')
+      id.rotation.set(-half, 0, half)
       await batch(key)
     }
     await batch(g)
+    local.push([g, goal?.id || String(Math.round(x / 6.4)) + Math.round(z / 6.4)])
     dynamic.push((p, t, dt) => {
-      const b = drift(afloat, w, p, t, dt)
+      const buoyancy = T.MathUtils.smoothstep(uniforms.water.value, 0.073, 0.126)
+      const b = buoyancy > 0 ? drift(afloat, w, p, t, dt * buoyancy) : afloat
       const near = uniforms.buoy.value
       if ((b.x - p.x) ** 2 + (b.z - p.z) ** 2 < (near.x - p.x) ** 2 + (near.y - p.z) ** 2) near.set(b.x, b.z)
-      g.position.set(b.x, uniforms.water.value + 0.04 + 0.012 * Math.sin(2.2 * t + b.phase), b.z)
+      g.position.set(
+        b.x,
+        Math.max(0.116, uniforms.water.value + 0.04 + 0.012 * buoyancy * Math.sin(2.2 * t + b.phase)),
+        b.z,
+      )
       g.rotation.set(
-        0.033 * Math.cos(t + b.phase) + b.lean * 0.6,
+        buoyancy * (0.033 * Math.cos(t + b.phase) + b.lean * 0.6),
         b.turn,
-        0.024 * Math.sin(1.7 * t + b.phase) - b.lean,
+        buoyancy * (0.024 * Math.sin(1.7 * t + b.phase) - b.lean),
       )
       if (key) {
-        key.visible = !p.done[0]
+        key.visible = g.visible && !p.done[0]
         goal.x = b.x
         goal.z = b.z
         key.position.copy(g.position)
@@ -308,16 +382,6 @@ export async function decorate(scene, w, uniforms, budget) {
         q.filter = 'blur(8px)'
         for (const x of [68, 188]) q.fillRect(x - 9, 80, 18, 592)
         for (let i = 0; i < 11; i++) q.fillRect(68, 187 + i * 51, 120, 7)
-      } else if (shape === 'bell') {
-        q.filter = 'blur(13px)'
-        q.fillRect(88, 66, 80, 87)
-        q.beginPath()
-        q.moveTo(98, 147)
-        q.lineTo(158, 147)
-        q.lineTo(188, 220)
-        q.lineTo(68, 220)
-        q.fill()
-        q.fillRect(116, 214, 21, 48)
       } else {
         q.filter = 'blur(10px)'
         q.fillRect(30, 38, 196, 244)
@@ -379,45 +443,105 @@ export async function decorate(scene, w, uniforms, budget) {
       }
       continue
     }
-    const g = group(flat, x, s.y || 0, z, dir)
+    const g = group(moving, x, s.y || 0, z, dir)
+    local.push([g, s.id])
     if (type === 'ladder') {
-      shade(g, 0, 1.98, -0.027, 1.16, 4.52, 'ladder')
-      const h = 3.68
+      // Two 43 mm stainless hoops over the edge of a little pump access landing.
+      const h = 0.96
+      shade(g, 0, 1.42, -0.026, 2.1, 3.54)
+      bevel(g, 0, h * 0.5, 0.248, 1.46, h, 0.554, 0.014, 0x697b75)
+      bevel(g, 0, h - 0.031, 0.292, 1.505, 0.071, 0.638, 0.012, 0xc0c1ae)
+      // Service hatch with closed recessed shutter and a latch.
+      bevel(g, 0, h + 0.66, -0.003, 1.06, 1.32, 0.066, 0.015, 0x253136)
+      bevel(g, 0, h + 0.66, 0.024, 0.98, 1.25, 0.04, 0.008, 0x697970)
+      for (let j = 0; j < 12; j++) {
+        box(g, 0, h + 0.84 + j * 0.024, 0.045, 0.58, 0.011, 0.003, 0x25302a)
+        box(g, 0, h + 0.848 + j * 0.024, 0.058, 0.58, 0.018, 0.024, 0x738378).rotation.x = 0.36
+      }
+      for (const h0 of [0.16, 1.12])
+        rod(g, [-0.49, h + h0, 0.04], [-0.49, h + h0 + 0.086, 0.04], 0.019, steel)
+      label(g, 0, h + 0.648, 0.048, 0.36, 0.132, 'SERVICE', 'ivory')
+      tube(
+        g,
+        [
+          [0.383, h + 0.57, 0.043],
+          [0.383, h + 0.57, 0.108],
+          [0.383, h + 0.73, 0.108],
+          [0.383, h + 0.73, 0.043],
+        ],
+        0.014,
+        steel,
+      )
       for (const side of [-1, 1]) {
-        const a = side * 0.272
-        tube(
-          g,
-          [
-            [a, 0.1, -0.027],
-            [a, 0.1, 0.152],
-            [a, 0.12, 0.231],
-            [a, 0.174, 0.273],
-            [a, 0.25, 0.28],
-            [a, 0.42, 0.28],
-            [a, h - 0.32, 0.28],
-            [a, h - 0.15, 0.28],
-            [a, h - 0.074, 0.266],
-            [a, h - 0.02, 0.222],
-            [a, h, 0.14],
-            [a, h, -0.027],
-          ],
-          0.027,
-          steel,
-        )
-        for (const y of [0.1, 1.64, h]) anchor(g, a, y, -0.031, 0.076)
-        rod(g, [a, 1.64, -0.028], [a, 1.64, 0.279], 0.019, steel)
-        rod(g, [a, 1.594, 0.28], [a, 1.682, 0.28], 0.036, 0x758586)
+        const a = side * 0.25
+        const hoop = [
+          [a, 0.145, 0.55],
+          [a, 0.145, 0.68],
+          [a, 0.165, 0.756],
+          [a, 0.235, 0.793],
+          [a, 0.41, 0.8],
+          [a, 1.117, 0.8],
+          [a, 1.36, 0.8],
+        ]
+        for (let j = 0; j <= 16; j++) {
+          const theta = (j * Math.PI) / 16
+          hoop.push([a, 1.42 + 0.224 * Math.sin(theta), 0.576 + 0.224 * Math.cos(theta)])
+        }
+        hoop.push([a, 1.25, 0.352], [a, h, 0.352])
+        tube(g, hoop, 0.0215, steel)
+        rod(g, [a, h, 0.352], [a, h + 0.024, 0.352], 0.061, steel)
+        torus(g, a, h + 0.026, 0.352, 0.032, 0.009, steel).rotation.x = half
+        rod(g, [a, 0.145, 0.51], [a, 0.145, 0.59], 0.046, rubber)
       }
-      for (let j = 0; j < 11; j++) {
-        const y = 0.326 + j * 0.298
-        bevel(g, 0, y, 0.28, 0.544, 0.034, 0.071, 0.011, steel)
-        for (const s of [-1, 1]) rod(g, [s * 0.234, y, 0.28], [s * 0.269, y, 0.28], 0.035, 0x667273)
-        for (const z of [0.261, 0.28, 0.299]) box(g, 0, y + 0.018, z, 0.437, 0.006, 0.007, rubber)
+      for (let j = 0; j < 3; j++) {
+        const y = 0.19 + j * 0.25
+        bevel(g, 0, y, 0.803, 0.486, 0.032, 0.083, 0.01, steel)
+        bevel(g, 0, y + 0.016, 0.802, 0.414, 0.008, 0.063, 0.003, 0x1d2829)
+        for (const z of [0.785, 0.801, 0.817]) box(g, 0, y + 0.021, z, 0.409, 0.002, 0.005, 0x465152)
+        for (const a of [-1, 1]) rod(g, [a * 0.21, y, 0.8], [a * 0.28, y, 0.8], 0.026, steel)
       }
-      box(g, 0, h + 0.25, -0.011, 0.86, 0.48, 0.032, enamel)
-      for (let j = 0; j < 8; j++) box(g, 0, h + 0.07 + 0.051 * j, 0.014, 0.79, 0.023, 0.042, 0x687777)
+    } else if (['eye', 'up', 'scratch', 'keyTrail', 'keyDrop'].includes(type)) {
+      const size = s.small ? 0.48 : type === 'eye' ? 1.68 : type === 'keyDrop' ? 1.74 : 1.46
+      const motif =
+        type === 'eye' && s.id !== '36' && Number(s.id) % 2 === 0
+          ? index <= 2
+            ? 'wake'
+            : 'sun'
+          : type === 'scratch' && Number(s.id) % 3 === 1
+            ? 'stair'
+            : type
+      const mark = new T.Mesh(
+        new T.PlaneGeometry(size, size * 0.8),
+        new T.MeshBasicMaterial({
+          map: scribble(motif, Number(s.id), s.right),
+          transparent: true,
+          opacity: type === 'scratch' ? 0.72 : 0.91,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -1,
+          polygonOffsetUnits: -1,
+        }),
+      )
+      mark.position.y = type === 'keyDrop' ? 3.815 : s.small ? 1.86 : 1.69
+      g.add(mark)
+    } else if (type === 'keyWall') {
+      const marker = new T.Mesh(
+        new T.PlaneGeometry(1.82, 1.42),
+        new T.MeshBasicMaterial({
+          map: scribble('keyDrop', 413),
+          transparent: true,
+          opacity: 0.91,
+          depthWrite: false,
+        }),
+      )
+      marker.position.y = 1.48
+      g.add(marker)
+      bevel(g, 0, 2.553, 0.007, 1.41, 0.379, 0.035, 0.01, 0x354549)
+      label(g, 0, 2.553, 0.028, 1.39, 0.362, 'STAIR KEY   /   08', 'blue')
+    } else if (type === 'keySign') {
+      label(g, 0, 1.82, -0.019, 1.43, 0.53, 'LANE 08', 'red')
     } else if (type === 'story') {
-      const place = ['FILTERS', 'LANES', 'BATHS', 'LOCKERS', 'GALLERY'][index]
+      const place = ['FILTERS', 'LANES', 'PUMPS', 'LOCKERS', 'GALLERY'][index]
       const text =
         s.id === f.end
           ? 'STAIRS   /   0' + (index + 2)
@@ -430,7 +554,47 @@ export async function decorate(scene, w, uniforms, budget) {
       label(g, 0, 1.71, -0.02, 0.71, 0.26, s.y ? 'DRY DECK' : ['0.5 M', '0.4 M', '0.2 M'][index])
     else if (type === 'notice') label(g, 0, 1.86, 0, 0.88, 0.34, 'STAFF ONLY', 'red')
     else if (type === 'exitSign') label(g, 0, 2.38, 0, 0.71, 0.27, 'EXIT', 'red')
-    else if (type === 'lockers') {
+    else if (type === 'lockers' && Number(s.id) % 3 === 1) {
+      // An anchored ash bench and coat hooks share the footprint of a locker bank.
+      shade(g, 0, 0.32, -0.266, 3.54, 0.94)
+      for (const x of [-1.21, 0, 1.21]) {
+        tube(
+          g,
+          [
+            [x, 0.02, -0.16],
+            [x, 0.38, -0.16],
+            [x, 0.412, -0.132],
+            [x, 0.412, 0.153],
+            [x, 0.38, 0.178],
+            [x, 0.02, 0.178],
+          ],
+          0.025,
+          enamel,
+        )
+        for (const z of [-0.16, 0.178]) rod(g, [x, 0, z], [x, 0.043, z], 0.05, rubber)
+      }
+      for (let j = -2; j <= 2; j++) {
+        bevel(g, 0, 0.452, j * 0.092, 3.012, 0.052, 0.082, 0.009, j % 2 ? 0x965934 : 0x845431)
+        for (const x of [-1.21, 0, 1.21]) rod(g, [x, 0.472, j * 0.092], [x, 0.481, j * 0.092], 0.008, steel)
+      }
+      bevel(g, 0, 1.626, -0.239, 3.08, 0.132, 0.066, 0.013, 0x795132)
+      for (let j = -3; j <= 3; j++) {
+        const x = j * 0.411
+        tube(
+          g,
+          [
+            [x, 1.656, -0.215],
+            [x, 1.569, -0.106],
+            [x, 1.593, -0.057],
+            [x, 1.628, -0.055],
+          ],
+          0.011,
+          steel,
+        )
+        part(g, sphereGeo, x, 1.628, -0.055, bronze).scale.setScalar(0.024)
+      }
+      label(g, 0, 1.947, -0.26, 0.65, 0.24, 'ROW  ' + s.id, 'ivory')
+    } else if (type === 'lockers') {
       shade(g, 0, 0.978, -0.266, 4.1, 2.52)
       const palette = [
         [0x798e8e, 0x7d9696, 0x90a6a2],
@@ -451,12 +615,24 @@ export async function decorate(scene, w, uniforms, budget) {
           }
           box(g, x - 0.216, h, 0.286, 0.021, 0.081, 0.013, 0x657173)
         }
-        box(g, x + 0.144, 1.035, 0.29, 0.102, 0.213, 0.023, 0x354143)
+        bevel(g, x + 0.144, 1.035, 0.291, 0.107, 0.223, 0.026, 0.008, steel)
+        bevel(g, x + 0.144, 1.035, 0.304, 0.091, 0.207, 0.007, 0.003, 0x202e2f)
         box(g, x + 0.144, 1.058, 0.304, 0.059, 0.093, 0.009, rubber)
         rod(g, [x + 0.144, 0.975, 0.297], [x + 0.144, 0.975, 0.319], 0.023, steel)
         box(g, x + 0.144, 0.975, 0.32, 0.004, 0.019, 0.004, rubber)
-        box(g, x + 0.144, 1.07, 0.32, 0.068, 0.018, 0.036, steel)
-        label(g, x, 1.466, 0.287, 0.133, 0.05, String(i + 4).padStart(2, '0'), 'ivory')
+        tube(
+          g,
+          [
+            [x + 0.113, 1.082, 0.308],
+            [x + 0.113, 1.064, 0.34],
+            [x + 0.175, 1.064, 0.34],
+            [x + 0.175, 1.082, 0.308],
+          ],
+          0.009,
+          steel,
+        )
+        bevel(g, x, 1.466, 0.289, 0.154, 0.064, 0.013, 0.003, bronze)
+        label(g, x, 1.466, 0.296, 0.133, 0.05, String(Number(s.id) * 7 + i + 4).padStart(3, '0'), 'ivory')
       }
     } else if (type === 'painting') {
       const size = 1.38 + rng() * 0.42
@@ -464,6 +640,7 @@ export async function decorate(scene, w, uniforms, budget) {
       frame(g, 1.97, 0.012, size, Math.floor(rng() * 6))
     }
   }
+  for (const [g] of local) await batch(g)
   for (const goal of w.goals) {
     await budget()
     const { x, z, dir, i } = goal
@@ -472,98 +649,130 @@ export async function decorate(scene, w, uniforms, budget) {
       await floatRing(goal.x, goal.z, goal)
       continue
     }
-    const g = group(flat, x, goal.y, z, dir),
+    const g = group(moving, x, goal.y, z, dir),
       m = group(moving, x, goal.y + 1.38, z, dir)
     const action = group(m, 0, 0, 0)
-    if (index === 0) shade(g, 0, 1.18, -0.405, 0.44, 3.2)
-    if (index === 2) shade(g, 0.014, 1.69, -0.406, 1.27, 2.02, 'bell')
+    if (index === 0) shade(g, 0, 1.48, -0.405, 0.75, 4.1)
+    if (index === 2) shade(g, 0.014, 1.21, -0.406, 1.18, 2.16)
     if (index === 3) shade(g, 0.015, 1.368, -0.405, 0.894, 1.38)
     if (index === 4) shade(g, 0, 1.682, -0.403, 2.291, 2.291)
     if (index === 0) {
-      rod(g, [0, 0, -0.19], [0, 2.38, -0.19], 0.105, 0x6a3730)
+      // Flanged cast-iron gate valve. The vertical riser returns to the wall at the top.
+      const body = 0x345665,
+        pipe = 0x604e40,
+        iron = 0x394244
+      tube(
+        g,
+        [
+          [0, 0, -0.214],
+          [0, 2.38, -0.214],
+          [0, 2.56, -0.214],
+          [0, 2.67, -0.263],
+          [0, 2.704, -0.418],
+        ],
+        0.077,
+        pipe,
+      )
+      rod(g, [0, 2.704, -0.41], [0, 2.704, -0.334], 0.13, iron)
       rod(g, [0, 0.276, -0.19], [0, 0.276, 2.65], 0.048, copper)
-      for (const h of [0.84, 2.1]) rod(g, [0, h, -0.41], [0, h, -0.18], 0.049, enamel)
-      rod(action, [0, 0, 0.053], [0, 0, 0.18], 0.073, brass)
-      for (const y of [0.25, 1.2, 1.58, 2.26]) rod(g, [0, y, -0.19], [0, y + 0.086, -0.19], 0.155, steel)
-      rod(g, [0, 1.38, -0.26], [0, 1.38, 0.13], 0.084, enamel)
-      torus(action, 0, 0, 0.118, 0.324, 0.044, red)
-      for (let j = 0; j < 6; j++)
-        rod(
-          action,
-          [0, 0, 0.118],
-          [Math.cos((j * tau) / 6) * 0.3, Math.sin((j * tau) / 6) * 0.3, 0.118],
-          0.023,
+      for (const h of [0.72, 2.15]) {
+        rod(g, [0, h, -0.41], [0, h, -0.2], 0.038, iron)
+        rod(g, [0, h - 0.034, -0.214], [0, h + 0.034, -0.214], 0.091, iron)
+      }
+      rod(g, [0, 1.082, -0.214], [0, 1.678, -0.214], 0.101, body)
+      part(g, sphereGeo, 0, 1.38, -0.2, body).scale.set(0.173, 0.202, 0.16)
+      const nut = new T.CylinderGeometry(1, 1, 1, 6)
+      for (const h of [1.104, 1.656]) {
+        for (const side of [-1, 1])
+          rod(g, [0, h + side * 0.003, -0.214], [0, h + side * 0.038, -0.214], 0.166, side > 0 ? body : iron)
+        for (let j = 0; j < 8; j++) {
+          const x = 0.136 * Math.cos((j * tau) / 8),
+            z = -0.214 + 0.136 * Math.sin((j * tau) / 8)
+          part(g, nut, x, h, z, 0x867b65).scale.set(0.018, 0.113, 0.018)
+        }
+      }
+      rod(g, [0, 1.38, -0.172], [0, 1.38, 0.038], 0.114, body)
+      for (const z of [-0.092, -0.05, 0.017])
+        rod(g, [0, 1.38, z], [0, 1.38, z + 0.037], z > 0 ? 0.083 : 0.161, body)
+      for (let j = 0; j < 8; j++) {
+        const a = (j * tau) / 8
+        part(g, nut, Math.cos(a) * 0.132, 1.38 + Math.sin(a) * 0.132, -0.016, 0x838071)
+          .rotateX(half)
+          .scale.set(0.018, 0.045, 0.018)
+      }
+      rod(g, [0, 1.38, 0.037], [0, 1.38, 0.169], 0.033, brass)
+      rod(action, [0, 0, 0.129], [0, 0, 0.199], 0.056, red)
+      part(action, nut, 0, 0, 0.204, bronze).rotateX(half).scale.set(0.036, 0.024, 0.036)
+      torus(action, 0, 0, 0.161, 0.235, 0.022, red)
+      for (let j = 0; j < 5; j++) {
+        const spoke = group(action, 0, 0, 0)
+        spoke.rotation.z = (j * tau) / 5
+        tube(
+          spoke,
+          [
+            [0.03, 0, 0.149],
+            [0.083, 0.01, 0.147],
+            [0.162, 0.014, 0.15],
+            [0.229, 0, 0.16],
+          ],
+          0.015,
           red,
         )
-      label(g, 0, 2.57, -0.365, 0.95, 0.32, 'VALVE 0' + (i + 1), 'red')
-    } else if (index === 2) {
-      // A spun bell shell with an inner wall, rolled sound bow and an oak yoke.
-      bevel(g, 0, 2.02, -0.389, 0.41, 0.69, 0.065, 0.016, 0x523424)
-      bevel(g, 0, 2.116, -0.126, 0.133, 0.107, 0.606, 0.013, 0x67432a)
-      rod(g, [0, 1.76, -0.363], [0, 2.08, 0.039], 0.036, bronze)
-      for (const a of [-1, 1]) {
-        for (const y of [1.745, 2.294]) anchor(g, a * 0.137, y, -0.365, 0.037)
-        rod(g, [a * 0.103, 2.13, 0], [a * 0.103, 1.935, 0], 0.021, bronze)
       }
-      rod(g, [-0.136, 1.955, 0], [0.136, 1.955, 0], 0.026, steel)
-      action.position.y = 0.575
-      const shell = group(action, 0, -0.575, 0)
-      const profile = [
-        [0.04, 0.46],
-        [0.071, 0.454],
-        [0.12, 0.433],
-        [0.146, 0.402],
-        [0.155, 0.37],
-        [0.156, 0.309],
-        [0.172, 0.22],
-        [0.2, 0.133],
-        [0.243, 0.075],
-        [0.286, 0.044],
-        [0.291, 0.029],
-        [0.287, 0.014],
-        [0.27, 0.011],
-        [0.215, 0.06],
-        [0.173, 0.126],
-        [0.14, 0.215],
-        [0.124, 0.296],
-        [0.116, 0.38],
-        [0.071, 0.413],
-        [0.037, 0.42],
-      ]
-      part(
-        shell,
-        new T.LatheGeometry(
-          profile.map(([r, y]) => new T.Vector2(r, y)),
-          72,
-        ),
-        0,
-        0,
-        0,
-        brass,
-      )
-      for (const [r, y] of [
-        [0.155, 0.338],
-        [0.16, 0.306],
-        [0.234, 0.09],
-        [0.277, 0.049],
-      ])
-        torus(shell, 0, y, 0, r, 0.0057, bronze).rotation.x = half
-      torus(shell, 0, 0.502, 0, 0.057, 0.015, brass)
-      rod(shell, [0, 0.466, 0], [0, -0.094, 0], 0.0145, enamel)
-      part(shell, sphereGeo, 0, -0.014, 0, bronze).scale.setScalar(0.05)
-      tube(
-        shell,
-        [
-          [0, -0.075, 0],
-          [0.009, -0.15, 0],
-          [-0.021, -0.251, 0.015],
-          [0, -0.352, 0.027],
-        ],
-        0.011,
-        0x9d7642,
-      )
-      part(shell, sphereGeo, 0, -0.36, 0.027, 0x62402a).scale.set(0.032, 0.068, 0.032)
-      label(g, 0, 2.704, -0.4, 1.15, 0.42, ['I  DAWN', 'II  NOON', 'III  DUSK'][i])
+      bevel(g, -0.705, 1.936, -0.385, 0.78, 0.26, 0.048, 0.014, enamel)
+      label(g, -0.705, 1.936, -0.356, 0.766, 0.244, 'VALVE 0' + (i + 1), 'red')
+    } else if (index === 2) {
+      // A sealed pump starter with a pressure gauge and a spring-loaded push button.
+      const coat = [0x476b69, 0x546479, 0x656f5c][i]
+      bevel(g, 0, 1.32, -0.257, 0.61, 0.96, 0.302, 0.026, coat)
+      bevel(g, 0, 1.32, -0.096, 0.616, 0.951, 0.051, 0.018, 0x95a390)
+      bevel(g, 0, 1.48, -0.065, 0.488, 0.235, 0.017, 0.007, 0x243330)
+      label(g, 0, 1.473, -0.055, 0.474, 0.177, 'PUMP 0' + (i + 1), 'ivory')
+      for (const s of [-1, 1]) {
+        for (const y of [0.903, 1.736]) anchor(g, 0.253 * s, y, -0.083, 0.018)
+        rod(g, [s * 0.159, 0, -0.252], [s * 0.159, 0.86, -0.252], 0.043, steel)
+        for (const y of [0.19, 0.723])
+          rod(g, [s * 0.159, y, -0.252], [s * 0.159, y + 0.124, -0.252], 0.055, enamel)
+        rod(g, [s * 0.159, 1.77, -0.252], [s * 0.159, 2.15, -0.252], 0.022, steel)
+        tube(
+          g,
+          [
+            [s * 0.159, 2.14, -0.252],
+            [s * 0.159, 2.25, -0.28],
+            [s * 0.159, 2.28, -0.412],
+          ],
+          0.022,
+          steel,
+        )
+      }
+      label(g, 0, 2.54, -0.405, 1.25, 0.4, 'FLOOD CONTROL', 'blue')
+      rod(g, [-0.128, 1.169, -0.078], [-0.128, 1.169, -0.026], 0.107, enamel)
+      rod(g, [-0.128, 1.169, -0.026], [-0.128, 1.169, -0.02], 0.089, 0xe8e4d3)
+      torus(g, -0.128, 1.169, -0.017, 0.096, 0.008, steel)
+      for (let j = -5; j <= 5; j++) {
+        const a = j * 0.45
+        box(
+          g,
+          -0.128 + 0.069 * Math.sin(a),
+          1.169 + 0.069 * Math.cos(a),
+          -0.014,
+          0.003,
+          0.013,
+          0.002,
+          rubber,
+        ).rotation.z = -a
+      }
+      const gauge = group(m, -0.128, -0.211, -0.01)
+      box(gauge, 0, 0.029, 0, 0.005, 0.075, 0.003, 0x9d1c0c)
+      await batch(gauge)
+      action.position.set(0.13, -0.211, -0.013)
+      rod(g, [0.13, 1.169, -0.07], [0.13, 1.169, -0.012], 0.078, rubber)
+      torus(g, 0.13, 1.169, -0.011, 0.069, 0.009, steel)
+      rod(action, [0, 0, -0.017], [0, 0, 0.029], 0.055, 0x30815a)
+      label(g, 0.13, 0.998, -0.069, 0.18, 0.066, 'START', 'ivory')
+      dynamic.push((p, t, dt) => {
+        gauge.rotation.z = T.MathUtils.damp(gauge.rotation.z, p.done[i] ? -1.31 : 1.97, 4, dt)
+      })
     } else if (index === 3) {
       // Painted steel disconnect, two armatures pivoting around a fixed cross shaft.
       bevel(g, 0, 1.416, -0.234, 0.619, 0.989, 0.358, 0.022, 0x38413f)
@@ -591,8 +800,8 @@ export async function decorate(scene, w, uniforms, budget) {
       frame(action, 0, -0.33, 1.824, i, true)
     }
     await batch(action)
-    const lightY = [0.655, 0, 1.041, 0.423, 1.355][index]
-    const lightZ = [-0.046, 0, -0.348, 0.021, -0.35][index]
+    const lightY = [0.55, 0, 0.292, 0.423, 1.355][index]
+    const lightZ = [-0.08, 0, -0.052, 0.021, -0.35][index]
     const glow = new T.Mesh(new T.SphereGeometry(0.034, 28, 16), new T.MeshBasicMaterial())
     glow.position.set(0, lightY, lightZ)
     glow.scale.z = 0.72
@@ -605,7 +814,9 @@ export async function decorate(scene, w, uniforms, budget) {
     )
     torus(g, 0, m.position.y - goal.y + lightY, lightZ, 0.044, 0.008, brass)
     m.add(glow)
-    let angle, ringTime
+    await batch(g)
+    local.push([g, goal.id], [m, goal.id])
+    let angle
     dynamic.push((p, t, dt) => {
       const done = p.done[i]
       glow.material.color.setRGB(...(done ? [0.16, 2.4, 0.74] : [4 + Math.sin(3 * t), 1.3, 0.09]))
@@ -620,11 +831,8 @@ export async function decorate(scene, w, uniforms, budget) {
                 : 0
             : 0
       angle = T.MathUtils.damp(angle ?? target, target, 5, dt)
-      if (index === 2) {
-        if (done && ringTime == null) ringTime = t
-        const elapsed = t - (ringTime ?? t)
-        action.rotation.z = 0.29 * Math.sin(elapsed * 8.6) * Math.exp(-elapsed * 1.63)
-      } else if (index === 3) action.rotation.x = -angle * 0.422
+      if (index === 2) action.position.z = T.MathUtils.damp(action.position.z, done ? -0.036 : -0.013, 16, dt)
+      else if (index === 3) action.rotation.x = -angle * 0.422
       else action.rotation.z = angle
     })
   }
@@ -632,7 +840,16 @@ export async function decorate(scene, w, uniforms, budget) {
     const gate = group(moving, ex, 0, bottom)
     for (let i = -6; i <= 6; i++) rod(gate, [i * 0.21, 0, 0], [i * 0.21, 2.98, 0], 0.023, steel)
     for (const y of [0.1, 1.18, 2.93]) box(gate, 0, y, 0, 2.74, 0.073, 0.064, enamel)
-    label(gate, 0, 1.56, 0.04, 1.01, 0.38, index === 1 ? 'LOCKED' : 'STAIRS', 'red')
+    label(
+      gate,
+      0,
+      1.56,
+      0.04,
+      1.01,
+      0.38,
+      index === 1 ? 'KEY 08' : index === 2 ? 'FLOOD LOCK' : 'STAIRS',
+      'red',
+    )
     await batch(gate)
     dynamic.push((p) => {
       gate.position.y = 3.1 * p.open
@@ -733,7 +950,8 @@ export async function decorate(scene, w, uniforms, budget) {
   )
   motes.frustumCulled = false
   scene.add(motes)
-  return (p, t, dt) => {
+  return (p, t, dt, visible) => {
+    for (const [object, id] of local) object.visible = visible.has(id)
     for (const update of dynamic) update(p, t, dt)
   }
 }

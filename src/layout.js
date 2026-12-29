@@ -35,7 +35,7 @@ export const floors = [
     paths:
       '16-13-33-35-55-56-66-63-53-51-31-30-60-61 13-11-01-00-10 11-21-22-32-31 05-15-25-24-34 53-43-42 04-02-12 44-45-46-36 12-22 52-62 50-51',
     goals: ['66'],
-    task: 'Find the brass key on the red life ring.',
+    task: 'Follow the key marks to the red life ring. Take the brass key with E.',
     hint: 'Look for a red ring in the southeast. The locked stairs are in the northwest.',
     special: {
       16: 'lane',
@@ -52,7 +52,7 @@ export const floors = [
     },
   },
   {
-    name: 'The Resonance Baths',
+    name: 'The Drainage Hall',
     water: 0.19,
     height: 6.25,
     start: '56',
@@ -60,8 +60,8 @@ export const floors = [
     paths:
       '56-54-34-32-52-51-61-60-40-41-21-23-03-01-11-10-30 34-14-16-36-35 15-05-04-14 24-23 54-64-66 64-63-53-43 50-51 26-25 31-32 12-13',
     goals: ['01', '16', '60'],
-    task: 'Ring the bells from dawn to dusk.',
-    hint: 'Find dawn in the northwest, noon in the southwest, then dusk in the northeast. The stairs are north.',
+    task: 'Start all three pumps to drain the baths and release the stair gate.',
+    hint: 'Start the pumps in the northwest, southwest and northeast. The stairs are north.',
     special: {
       56: 'atrium',
       54: 'atrium',

@@ -1,0 +1,76 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { makeWorld, STEP, N } from '../src/world.js'
+import { S } from '../src/layout.js'
+import { act, clear, cross, spawn, tick, waterline, floorAt } from '../src/play.js'
+import { visibleRooms } from '../src/visibility.js'
+
+test('All stair landings map both ways at the same eye height above a dry tread', () => {
+  const move = new Set(['KeyW'])
+  for (let i = 0; i < 5; i++) {
+    const a = makeWorld(i),
+      b = makeWorld(i + 1),
+      p = spawn(a)
+    Object.assign(p, {
+      x: a.ex + 0.34,
+      z: a.landing + 0.042,
+      ground: a.base + N * STEP,
+      y: a.base + N * STEP + 1.59,
+      open: 1,
+      done: p.done.map(() => true),
+    })
+    let event
+    for (let i = 0; i < 40 && !event; i++) event = tick(a, p, move, 1 / 60, 0)
+    assert.equal(event, 'exit')
+    const q = { ...spawn(b), ...cross(a, b, p) }
+    assert.ok(Math.abs(q.ground - floorAt(b, q)) < 0.001)
+    assert.ok(q.ground >= b.f.water)
+    assert.ok(Math.abs(q.y - q.ground - 1.59) < 0.001)
+    for (const [k, v] of Object.entries(cross(b, a, q))) assert.ok(Math.abs(v - p[k]) < 1e-8)
+    q.yaw = Math.PI
+    event = null
+    for (let i = 0; i < 40 && !event; i++) event = tick(b, q, move, 1 / 60, 0)
+    assert.equal(event, 'back')
+    assert.ok(cross(b, a, q).z > a.landing)
+    assert.ok(visibleRooms(b, { x: b.entry.x, z: b.entry.z + 4 }).has(b.f.start))
+  }
+})
+
+test('Independent pump controls drain in every order, no repeated activations', () => {
+  const w = makeWorld(2)
+  for (const order of ['012', '021', '102', '120', '201', '210']) {
+    const p = spawn(w)
+    for (const k of order) {
+      const start = waterline(w, p)
+      assert.ok(act(w, p, +k))
+      assert.equal(act(w, p, +k), '')
+      assert.ok(start > waterline(w, p))
+    }
+    assert.ok(clear(w, p))
+    assert.equal(waterline(w, p), 0)
+  }
+})
+
+test('No tiny paired fins remain on open-air garden turns', () => {
+  const w = makeWorld(5)
+  for (const r of Object.values(w.rooms)) {
+    for (const width of r.widths.filter(Boolean)) assert.ok(width === S || (S - width) * 0.5 >= 1)
+  }
+})
+
+test('Culling never removes the occupied room, a neighbor, or a straight corridor', () => {
+  for (let i = 0; i < 6; i++) {
+    const w = makeWorld(i)
+    for (const r of Object.values(w.rooms)) {
+      const seen = visibleRooms(w, r)
+      assert.ok(seen.has(r.id))
+      for (let d = 0; d < 4; d++) {
+        let id = r.links[d]
+        while (id) {
+          assert.ok(seen.has(id), r.id + ' should see ' + id)
+          id = w.rooms[id].links[d]
+        }
+      }
+    }
+  }
+})

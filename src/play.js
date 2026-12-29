@@ -3,8 +3,25 @@ import { N, STEP, RUN } from './world.js'
 const clamp = (v, l, h) => Math.max(l, Math.min(v, h))
 const approach = (a, b, k, dt) => a + (b - a) * (1 - Math.exp(-dt * k))
 export const radius = 0.27
-export const verbs = ['Turn valve', 'Take brass key', 'Ring', 'Flip breaker', 'Turn frame']
-export const bells = ['Dawn', 'Noon', 'Dusk']
+export const verbs = ['Turn valve', 'Take brass key', 'Start pump', 'Flip breaker', 'Turn frame']
+export function waterline(w, p) {
+  if (w.index === 0) return w.f.water - 0.087 * (Number(p.done[0]) + Number(p.done[1]))
+  return w.index === 2 ? w.f.water * (1 - p.done.filter(Boolean).length / 3) : w.f.water
+}
+// Use this transform for both portal rays and the player's feet.
+export function cross(from, to, p) {
+  const up = from.index < to.index,
+    lower = up ? from : to,
+    entry = (up ? to : from).entry
+  const dir = up ? 1 : -1,
+    dy = dir * (entry.height - lower.base - N * STEP)
+  return {
+    x: p.x + dir * (entry.x - lower.ex),
+    z: p.z + dir * (entry.z - lower.landing),
+    y: p.y + dy,
+    ground: p.ground + dy,
+  }
+}
 export function clear(w, p) {
   return p.done.length === w.goals.length && p.done.every(Boolean)
 }
@@ -53,6 +70,10 @@ export function checkpoint(w, p) {
 export function floorAt(w, p) {
   if (w.index !== 5 && Math.abs(w.ex - p.x) < 1.4 && p.z < w.bottom)
     return w.base + clamp((w.bottom - p.z) / RUN, 0, N) * STEP
+  if (w.entry?.height && Math.abs(p.x - w.entry.x) < 3.2) {
+    const t = w.entry.z - p.z
+    if (t < 1.6) return clamp(w.entry.height + ((0.62 - t) * STEP) / RUN, 0, w.entry.height)
+  }
   if (w.index !== 2) return 0
   for (const s of w.ramps) {
     const x = p.x - s.cx,
@@ -71,21 +92,26 @@ export function target(w, p) {
       dz = g.z - p.z,
       dist = Math.hypot(dx, dz)
     if (dist > 2.48 || p.done[g.i] || (vx * dx + vz * dz < 0.5 * dist && dist > 0.65)) continue
-    return { i: g.i, text: verbs[w.index] + (w.index === 2 ? ' ' + bells[g.i] : '') }
+    return { i: g.i, text: verbs[w.index] + (w.index === 2 ? ' 0' + (g.i + 1) : '') }
   }
   return null
 }
 export function act(w, p, i) {
   if (i < 0 || i >= p.done.length || p.done[i]) return ''
-  if (w.index === 2 && i !== p.done.indexOf(false))
-    return 'Listen for ' + bells[p.done.indexOf(false)] + ' first.'
   if (w.index === 4 && ++p.turns[i] % 4) return 'Put the sky above the hills.'
   p.done[i] = true
-  if (clear(w, p)) return 'The stairwell is open.'
+  if (clear(w, p))
+    return [
+      'Both valves shut. Find the northeast stairs.',
+      'Key taken. Return to the northwest stairwell.',
+      'Water low. The north stair gate is released.',
+      'Power restored. The northeast stairs are open.',
+      'The northwest stairwell is open.',
+    ][w.index]
   return [
     'The flow slows. One valve remains.',
     '',
-    'Next, ' + bells[i + 1] + '.',
+    'Draining the baths. Pumps running ' + p.done.filter(Boolean).length + ' / 3.',
     'One breaker remains.',
     p.done.filter(Boolean).length + ' of 3 landscapes upright.',
   ][w.index]
@@ -133,7 +159,7 @@ export function tick(w, p, keys, dt, motion, step) {
     1.47,
   )
   const sprint = keys.has('ShiftLeft') || keys.has('ShiftRight')
-  const level = w.index === 0 ? w.f.water - 0.087 * (Number(p.done[0]) + Number(p.done[1])) : w.f.water
+  const level = waterline(w, p)
   const depth = Math.max(0, level - p.ground)
   const speed = ((sprint ? 3.08 : 1.89) * (1 - 0.32 * depth)) / Math.max(1, Math.hypot(strafe, forward))
   const sn = Math.sin(p.yaw),
@@ -171,5 +197,6 @@ export function tick(w, p, keys, dt, motion, step) {
   p.y = 1.59 + p.ground + motion * (p.bob * lift + 0.0027 * Math.sin(p.elapsed * 1.76) * (1 - 0.7 * p.bob))
   p.roll = approach(p.roll, motion * (-0.0046 * side + 0.0041 * Math.sin(phi - 0.55) * p.bob), 10, dt)
   if (clear(w, p)) p.open = Math.min(1, p.open + dt * 0.88)
-  if (Math.abs(p.x - w.ex) < 1.4 && p.z < (w.index === 5 ? w.bottom - 3.1 : w.landing - 0.015)) return 'exit'
+  if (w.entry && Math.abs(p.x - w.entry.x) < 1.4 && p.z > w.entry.z) return 'back'
+  if (Math.abs(p.x - w.ex) < 1.4 && p.z < (w.index === 5 ? w.bottom - 3.1 : w.landing)) return 'exit'
 }
