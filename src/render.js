@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { architecture, noiseMap, skyDome, sharedGLSL } from './surface.js'
-import { decorate } from './props.js'
+import { decorate, submergedLayer } from './props.js'
 import { materials, asset } from './materials.js'
 import { cross, exitLight } from './play.js'
 import { slot } from './world.js'
@@ -153,7 +153,11 @@ vec3 pool(vec3 color,vec2 uv){
   vec3 normal=normalize(vec3(wave.x*.19*amp,1.,wave.y*.19*amp));
   float facing=clamp(dot(normal,-normalize(ray)),0.,1.);
   float F=.066+.91*pow(1.-facing,4.35);
-  vec2 delta=wave*vec2(.055,.107)*amp*smoothstep(.0,.28+.054*t,depth-t)/(1.+.11*t);
+  // Measure clearance in metres below the surface. At a shallow viewing
+  // angle a tiny vertical UV shift can otherwise see past the foot of a wall.
+  float clearance=(depth-t)*(-ray.y);
+  float calm=smoothstep(.012,min(water*.82,.095+.015*t),clearance);
+  vec2 delta=wave*vec2(.055,.107)*amp*calm/(1.+.11*t);
   float rimDist=length(q-buoy);
   float nearRing=1.-smoothstep(.48,.84,rimDist);
   vec2 mr=vec2(uv.x,1.-uv.y)+delta*(1.-nearRing*.88);
@@ -258,6 +262,7 @@ export class View {
     this.doorway = new T.Box3()
     this.cam = new T.PerspectiveCamera(69, 1, 0.074, 70)
     this.refCam = this.cam.clone()
+    this.cam.layers.enable(submergedLayer)
     this.screen = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1)
     this.loader = new T.TextureLoader()
     const grain = noiseMap()
@@ -292,6 +297,8 @@ export class View {
         stride: Array.from({ length: 5 }, () => new T.Vector4()),
         lampMap: null,
         groundMap: null,
+        groundNormalMap: null,
+        rootShadeMap: null,
         paintMap: null,
         leavesMap: null,
         barkMap: null,
@@ -355,6 +362,8 @@ export class View {
     this.u.baked.value.dispose()
     this.u.probeMap.value.dispose()
     this.u.lampMap.value?.dispose()
+    this.u.rootShadeMap.value?.dispose()
+    this.u.rootShadeMap.value = null
     this.scene = null
   }
   dispose() {
@@ -445,7 +454,7 @@ export class View {
     shell.renderOrder = -1
     scene.add(depth, shell)
     if (f.water) scene.add(droplets(u))
-    if (index === 0 || (index >= 2 && index !== 3)) scene.add(skyDome(u))
+    if (world.skylights.length || index === 5) scene.add(skyDome(u, world))
     await budget()
     this.animation = await decorate(scene, world, u, budget)
     this.plants = await meadow(scene, world, u, budget)

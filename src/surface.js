@@ -185,6 +185,7 @@ export function architecture(world, uniforms) {
     uniform vec3 fault[8];
     varying vec4 edgeLight;
     uniform sampler2D lampMap,tilesMap,paintMap,groundMap,causticMap;
+    uniform sampler2D groundNormalMap,rootShadeMap;
     varying vec4 edgeUv;
     varying vec3 wrapUv;
     vec2 ceramic(vec2 coord) {
@@ -313,9 +314,17 @@ export function architecture(world, uniforms) {
         if(level<3.5&&p.y<.122)base=vec3(.135,.076,.044);
         ao=.72+.28*smoothstep(0.,.72+macro.r,p.y);
       }else{
-        vec3 sod=texture2D(groundMap,p.xz*.38).rgb;
-        vec3 meadow=mix(vec3(.26,.41,.13),vec3(.47,.48,.22),smoothstep(.31,.77,macro.r+.13*micro.g));
-        base=sod*sod*meadow*(.71+.55*micro.r);
+        // Ground cover continues through the doors. Distort the short turf
+        // and its matching relief together to avoid a visible repeat grid.
+        vec2 uv=p.xz*.61+macro.gb*.018;
+        vec3 sod=texture2D(groundMap,uv).rgb;
+        vec3 grassNormal=texture2D(groundNormalMap,uv).rgb*2.-1.;
+        float warmth=smoothstep(.22,.88,macro.r+.11*micro.g);
+        vec3 shade=mix(vec3(.36,.59,.56),vec3(.79,.76,.53),warmth);
+        float light=dot(grassNormal,vec3(.51,.28,.81));
+        float tuft=texture2D(rootShadeMap,(p.xz+3.2)/44.8).r;
+        base=sod*sod*shade*(.71+.49*micro.r);
+        ao=(.78+.43*light)*(1.-.74*tuft);
       }
       if(water>.01 && p.y<water+2.6 && !(level>1.5 && p.y>.285)){
         // Sunlight crosses the moving surface once on the way down and the bounced
@@ -370,14 +379,41 @@ export function architecture(world, uniforms) {
   return mesh
 }
 
-export function skyDome(uniforms) {
-  return new T.Mesh(
-    new T.SphereGeometry(57, 32, 18),
+// In an enclosed room, a ray that slips below the mirror clip plane must
+// meet mist, never an infinite bright background. Give each light well a
+// finite patch of sky at its upper lip, shared by both camera passes.
+export function skyGeometry(world) {
+  if (world.index === 5) return new T.SphereGeometry(57, 32, 18)
+  const vertices = []
+  const corners = [
+    [-1, -1],
+    [1, -1],
+    [1, 1],
+    [-1, -1],
+    [1, 1],
+    [-1, 1],
+  ]
+  for (const { x, y, z, halfX, halfZ } of world.skylights)
+    for (const [i, j] of corners) vertices.push(x + i * halfX, y, z + j * halfZ)
+  const geometry = new T.BufferGeometry()
+  geometry.setAttribute('position', new T.Float32BufferAttribute(vertices, 3))
+  return geometry
+}
+
+export function skyDome(uniforms, world) {
+  const outdoors = world.index === 5
+  const mesh = new T.Mesh(
+    skyGeometry(world),
     new T.ShaderMaterial({
       uniforms,
-      side: T.BackSide,
+      side: outdoors ? T.BackSide : T.FrontSide,
       depthWrite: false,
-      vertexShader: `varying vec3 world;void main(){world=position;gl_Position=projectionMatrix*viewMatrix*vec4(position+cameraPosition,1.);}`,
+      vertexShader: `varying vec3 world;
+      void main(){
+        vec3 p=position${outdoors ? '+cameraPosition' : ''};
+        world=p-cameraPosition;
+        gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
+      }`,
       fragmentShader:
         sharedGLSL +
         `
@@ -409,4 +445,7 @@ export function skyDome(uniforms) {
     }`,
     }),
   )
+  mesh.name = 'Sky'
+  mesh.frustumCulled = !outdoors
+  return mesh
 }

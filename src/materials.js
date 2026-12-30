@@ -6,7 +6,7 @@ const maps = new Map()
 const loader = new T.TextureLoader()
 export async function materials(index, uniforms) {
   const keys = ['metal', 'tiles']
-  if (index >= 3) keys.push('paint', 'ground', 'grass', 'daisy')
+  if (index >= 3) keys.push('paint', 'ground', 'groundNormal', 'grass', 'daisy', 'rosette')
   if (index === 4) keys.push('leaves', 'bark')
   if (index < 3) keys.push('caustic')
   await Promise.all(

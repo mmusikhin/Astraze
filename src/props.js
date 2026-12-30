@@ -14,8 +14,11 @@ const steel = 0x9ca6a6,
 const half = Math.PI * 0.5,
   tau = Math.PI * 2
 const bronze = 0x875b2b,
-  copper = 0xae5230,
+  copper = 0x805642,
   rubber = 0x252828
+
+// Only the main camera sees fully submerged objects through refraction.
+export const submergedLayer = 1
 
 export async function decorate(scene, w, uniforms, budget) {
   const { index, f, lights, ex, bottom } = w,
@@ -353,7 +356,8 @@ export async function decorate(scene, w, uniforms, budget) {
       // A single draw for the whole return line. Room-centre clipping would
       // switch a long section off while it is still in view through an arch.
       const run = group(moving, 0, 0, 0),
-        y = f.water - 0.012,
+        // The highest collar stays 22.6 cm below the waterline.
+        y = f.water - 0.3,
         radius = 0.063
       const points = s.points.map(([x, z]) => new T.Vector3(x, y, z))
       points.unshift(points[0].clone().setY(-0.05))
@@ -386,6 +390,10 @@ export async function decorate(scene, w, uniforms, budget) {
         }
       }
       await batch(run)
+      for (const mesh of run.children) {
+        mesh.name = 'Return pipe'
+        mesh.layers.set(submergedLayer)
+      }
       continue
     }
     const g = group(moving, x, s.y || 0, z, dir)

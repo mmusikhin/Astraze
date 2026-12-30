@@ -22,6 +22,7 @@ export function makeWorld(index) {
     rooms = roomsFor(f)
   const faces = [],
     lights = [],
+    skylights = [],
     blocks = [],
     props = [],
     fields = [],
@@ -456,6 +457,7 @@ export function makeWorld(index) {
         a = slot.halfX,
         b = slot.halfZ
       const peak = H + slot.depth
+      skylights.push({ x: cx, y: peak, z: cz, halfX: a, halfZ: b })
       for (const s of [-1, 1]) {
         const lx = cx + s * a,
           lz = cz + s * b
@@ -475,12 +477,14 @@ export function makeWorld(index) {
       )
     } else if (hole) {
       const a = kind === 'court' ? 2.55 : kind === 'well' ? 1.5 : 1.97
+      const peak = H + 0.6
+      skylights.push({ x, y: peak, z, halfX: a, halfZ: a })
       r.aperture = a
       for (const sign of [-1, 1]) {
         slab(x + sign * (R + a) * 0.5, z, H, R - a, S, wall, down)
         slab(x, z + sign * (R + a) * 0.5, H, 2 * a, R - a, wall, down)
-        wallStrip([x - a, z + a * sign], [x + a, z + a * sign], H, H + 0.6, [0, 0, -sign])
-        wallStrip([x + a * sign, z - a], [x + a * sign, z + a], H, H + 0.6, [-sign, 0, 0])
+        wallStrip([x - a, z + a * sign], [x + a, z + a * sign], H, peak, [0, 0, -sign])
+        wallStrip([x + a * sign, z - a], [x + a * sign, z + a], H, peak, [-sign, 0, 0])
       }
     } else if (soffit(r) < H) {
       // Deep stepped ceiling coves break up the repeating bays.
@@ -631,6 +635,7 @@ export function makeWorld(index) {
     join,
     tail,
     lights,
+    skylights,
     blocks,
     fields,
     corners: [...corners.values()],

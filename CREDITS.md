@@ -4,14 +4,14 @@ The architecture, floor layouts, props, wall drawings, geometric flower petals, 
 
 ## Photographic materials
 
-The following local maps are WebP encodings of [Poly Haven CC0 assets](https://polyhaven.com/en/license). The cutout textures combine the original diffuse and opacity maps. The geometry is built in the game.
+The turf colour and surface normals in `ground.webp` and `groundNormal.webp` use [Grass 004 by ambientCG](https://ambientcg.com/view?id=Grass004), a procedural CC0 material. The remaining WebP textures come from [Poly Haven CC0 assets](https://polyhaven.com/en/license). Cutouts combine the original diffuse and opacity maps. The geometry is built in the game.
 
 | Local map in public/material | Source | Contributors |
 | --- | --- | --- |
 | metal.webp | [Green Metal Rust](https://polyhaven.com/a/green_metal_rust) | Rob Tuytel |
 | tiles.webp | [Dirty Tiles](https://polyhaven.com/a/dirty_tiles) | Matterfield and Jenelle van Heerden |
 | paint.webp | [Peeling Painted Wall](https://polyhaven.com/a/peeling_painted_wall) | Dimitrios Savva |
-| ground.webp | [Leafy Grass](https://polyhaven.com/a/leafy_grass) | Charlotte Baglioni |
+| rosette.webp | [Weed Plant 02](https://polyhaven.com/a/weed_plant_02) | Rob Tuytel and Rico Cilliers |
 | grass.webp | [Grass Medium 01](https://polyhaven.com/a/grass_medium_01) | Rob Tuytel and Rico Cilliers |
 | daisy.webp | [Flower Gazania](https://polyhaven.com/a/flower_gazania) | James Ray Cock and Jenelle van Heerden |
 | leaves.webp and bark.webp | [Tree Small 02](https://polyhaven.com/a/tree_small_02) | Rico Cilliers |
