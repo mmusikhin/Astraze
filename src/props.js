@@ -1,7 +1,8 @@
 import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
-import { hardware, glazing } from './finish.js'
+import { hardware } from './finish.js'
+import { clipBatch } from './surface.js'
 import { scribble } from './ink.js'
 import { decal } from './prints.js'
 import { drift, floatBody } from './buoyancy.js'
@@ -25,6 +26,7 @@ export async function decorate(scene, w, uniforms, budget) {
     moving = new T.Group(),
     dynamic = [],
     local = [],
+    clipped = [],
     decals = new Map()
   scene.add(moving)
   const hemi = new T.HemisphereLight(
@@ -35,8 +37,7 @@ export async function decorate(scene, w, uniforms, budget) {
   const sun = new T.DirectionalLight(0xffeccd, index < 2 ? 1.16 : 2.21)
   sun.position.set(6, 9, 3)
   scene.add(hemi, sun)
-  const base = hardware(uniforms),
-    glass = glazing(uniforms)
+  const base = hardware(uniforms)
   const lit = new T.MeshBasicMaterial({ vertexColors: true })
   const boxGeo = new T.BoxGeometry(),
     sphereGeo = new T.SphereGeometry(1, 32, 20),
@@ -139,6 +140,11 @@ export async function decorate(scene, w, uniforms, budget) {
           geo.setAttribute('finish', new T.BufferAttribute(channel, 3))
         }
       }
+      if (g === flat) {
+        const { x, z } = o.getWorldPosition(new T.Vector3())
+        const id = '' + Math.round(x / 6.4) + Math.round(z / 6.4)
+        geo.userData.room = z < -3.2 ? f.end : w.rooms[id]?.id
+      }
       if (!bins.has(o.material)) bins.set(o.material, [])
       bins.get(o.material).push(geo)
     }
@@ -146,49 +152,41 @@ export async function decorate(scene, w, uniforms, budget) {
     for (const [mat, list] of bins) {
       await budget()
       const o = new T.Mesh(mergeGeometries(list), mat)
+      if (g === flat) {
+        const ranges = []
+        let at = 0
+        for (const geometry of list) {
+          const id = geometry.userData.room
+          const end = at + geometry.index.count
+          if (ranges.length && ranges.at(-1).id === id) ranges.at(-1).end = end
+          else ranges.push({ id, start: at, end })
+          at = end
+        }
+        clipped.push(clipBatch(o.geometry, ranges))
+      }
       g.add(o)
       for (const geo of list) geo.dispose()
     }
   }
   let faulty = 0
   for (const light of lights) {
-    const [x, y, z] = light.c,
-      vertical = light.kind === 'window'
-    const g = group(flat, x, y, z, Math.atan2(light.n[0], light.n[2]))
-    if (!vertical) {
-      g.rotation.y = 0
-      g.rotation.x = half
-    }
+    const [x, y, z] = light.c
+    const g = group(flat, x, y, z)
+    if (light.kind !== 'end') g.rotation.x = half
     const a = 2 * Math.hypot(...light.u),
       b = 2 * Math.hypot(...light.v)
-    if (vertical) {
-      // A deep stone reveal, steel sash and glazing with a view beyond the wall.
-      const paint = 0x293734
-      const pane = new T.Mesh(new T.PlaneGeometry(a, b), glass)
-      pane.position.z = -0.131
-      g.add(pane)
-      for (const side of [-1, 1]) {
-        bevel(g, side * (a * 0.5 + 0.082), 0, -0.018, 0.183, b + 0.34, 0.321, 0.012, 0x939788)
-        bevel(g, 0, side * (b * 0.5 + 0.075), -0.01, a + 0.174, 0.167, 0.323, 0.012, 0xa0a28e)
-        box(g, side * (a * 0.5 - 0.024), 0, -0.07, 0.062, b, 0.141, paint)
-        box(g, 0, side * (b * 0.5 - 0.032), -0.062, a, 0.066, 0.148, paint)
-      }
-      for (let j = 1; j < 4; j++) {
-        const sx = a * (j / 4 - 0.5)
-        box(g, sx, 0, -0.091, j === 2 ? 0.06 : 0.025, b, 0.08, paint)
-        box(g, sx, 0, -0.037, 0.018, b, 0.042, 0x66716a)
-      }
-      for (let j = 1; j < 6; j++) {
-        const sy = b * (j / 6 - 0.5)
-        box(g, 0, sy, -0.082, a, j === 4 ? 0.075 : 0.03, 0.091, paint)
-        if (j === 4) bevel(g, 0, sy, -0.026, a, 0.024, 0.026, 0.004, 0x788079)
-      }
-      for (const sx of [-0.54, 0.54]) {
-        box(g, sx, b / 6, -0.012, 0.045, 0.147, 0.044, bronze)
-        rod(g, [sx, b / 6, 0.018], [sx + 0.084, b / 6 - 0.068, 0.051], 0.012, bronze)
-      }
-      bevel(g, 0, -b * 0.5 - 0.066, 0.091, a + 0.56, 0.114, 0.52, 0.014, 0xb5b5a3)
-      shade(g, 0, -b * 0.5 - 0.154, -0.166, a + 0.74, 0.27)
+    if (light.kind === 'end' || light.kind === 'well') {
+      box(
+        g,
+        0,
+        0,
+        0,
+        a + 0.02,
+        b + 0.02,
+        0.01,
+        new T.Color(...light.tint).multiplyScalar(light.kind === 'end' ? 16 : 8),
+        true,
+      )
       continue
     }
     box(g, 0, 0, -0.045, a + 0.11, b + 0.11, 0.084, 0x687172)
@@ -200,9 +198,11 @@ export async function decorate(scene, w, uniforms, budget) {
       o.scale.set(a, 0.023, b)
       o.position.set(x, y, z)
       moving.add(o)
+      const room = '' + Math.round(x / 6.4) + Math.round(z / 6.4)
       const id = faulty++,
         impulse = uniforms.fault.value[id]
-      dynamic.push((p, t) => {
+      dynamic.push((p, t, dt, visible) => {
+        o.visible = visible.has(room)
         // Local time drives each ballast even when the camera is stationary.
         const phase = (t + id * 3.13) % (7.81 + id * 0.53)
         const pulse = (start, end) =>
@@ -279,9 +279,10 @@ export async function decorate(scene, w, uniforms, budget) {
     }
     let key
     if (goal) {
-      key = group(moving, 0, 0, 0)
+      // Sample the same baked light as the float before combining its moving parts.
+      key = group(moving, x, f.water + 0.03, z)
       const k = group(key, -0.05, 0.143, 0.353)
-      k.rotation.x = -half
+      k.rotation.set(-half, 0, -0.097)
       // Flat brass pin-tumbler blank with a punched bow, shoulder, bitting and milled ward.
       const shape = new T.Shape()
       const outline = [
@@ -330,12 +331,16 @@ export async function decorate(scene, w, uniforms, budget) {
         0,
         0,
         brass,
-      )
+      ).userData.alloy = 3
+      // Contact on the dark cork pad stays with the key as the float rolls.
+      const shade = part(k, new T.ShapeGeometry(shape), 0.002, -0.003, -0.0037, 0x080906)
+      shade.scale.set(1.05, 1.1, 1)
       for (const y of [0.003, 0.009]) {
         box(k, 0.083, y, 0.0071, 0.091, 0.002, 0.0008, 0x6d4620)
         box(k, 0.083, y - 0.0012, 0.0076, 0.091, 0.001, 0.001, brass)
       }
-      torus(k, 0.006, 0, 0.007, 0.015, 0.0013, brass)
+      torus(k, 0.006, 0, 0.0069, 0.016, 0.002, 0x674523)
+      torus(k, 0.006, 0, 0.0078, 0.014, 0.0015, brass)
       torus(k, -0.04, 0, 0.009, 0.019, 0.002, steel).rotation.x = 0.94
       const tag = group(key, -0.148, 0.15, 0.354, 0.17)
       bevel(tag, 0, 0, 0, 0.067, 0.018, 0.137, 0.008, 0xeeba55)
@@ -427,7 +432,10 @@ export async function decorate(scene, w, uniforms, budget) {
     if (type === 'pipe') {
       const [a, b] = s.a,
         [c, d] = s.b
-      rod(flat, [a, 0.276, b], [c, 0.276, d], 0.048, copper)
+      // Split at the portal so each half disappears only with its own room.
+      const middle = [(a + c) * 0.5, 0.276, (b + d) * 0.5]
+      rod(flat, [a, 0.276, b], middle, 0.048, copper)
+      rod(flat, middle, [c, 0.276, d], 0.048, copper)
       for (let j = 0; j < 4; j++) {
         const t = (j + 0.5) / 4,
           dx = c - a,
@@ -501,19 +509,22 @@ export async function decorate(scene, w, uniforms, budget) {
         for (const a of [-1, 1]) rod(g, [a * 0.21, y, 0.8], [a * 0.28, y, 0.8], 0.026, steel)
       }
     } else if (['eye', 'up', 'scratch', 'keyTrail', 'keyDrop'].includes(type)) {
-      const size = s.small ? 0.48 : type === 'eye' ? 1.68 : type === 'keyDrop' ? 1.74 : 1.46
-      const motif =
-        type === 'eye' && s.id !== '36' && Number(s.id) % 2 === 0
-          ? index <= 2
-            ? 'wake'
-            : 'sun'
-          : type === 'scratch' && Number(s.id) % 3 === 1
-            ? 'stair'
-            : type
+      const motif = s.motif || type
+      const size = s.small
+        ? 0.48
+        : motif === 'eye'
+          ? 1.16
+          : motif === 'iris'
+            ? 0.83
+            : type === 'keyDrop'
+              ? 1.74
+              : type === 'scratch'
+                ? 0.84 + (Number(s.id) % 5) * 0.13
+                : 1.46
       const mark = new T.Mesh(
         new T.PlaneGeometry(size, size * 0.8),
         new T.MeshBasicMaterial({
-          map: scribble(motif, Number(s.id), s.right),
+          map: scribble(motif, Number(s.id) + index * 97, s.right),
           transparent: true,
           opacity: type === 'scratch' ? 0.72 : 0.91,
           depthWrite: false,
@@ -522,7 +533,14 @@ export async function decorate(scene, w, uniforms, budget) {
           polygonOffsetUnits: -1,
         }),
       )
-      mark.position.y = type === 'keyDrop' ? 3.815 : s.small ? 1.86 : 1.69
+      mark.position.y =
+        type === 'keyDrop'
+          ? 3.815
+          : s.small
+            ? 1.86
+            : type === 'scratch'
+              ? 1.1 + (Number(s.id) % 8) * 0.13
+              : 1.69
       g.add(mark)
     } else if (type === 'keyWall') {
       const marker = new T.Mesh(
@@ -851,9 +869,9 @@ export async function decorate(scene, w, uniforms, budget) {
       'red',
     )
     await batch(gate)
-    dynamic.push((p) => {
+    dynamic.push((p, t, dt, visible) => {
       gate.position.y = 3.1 * p.open
-      gate.visible = p.open < 0.999
+      gate.visible = p.open < 0.999 && visible.has(f.end)
     })
     for (const sign of [-1, 1]) {
       const rail = group(flat, ex + sign * 1.194, w.base, bottom)
@@ -924,7 +942,7 @@ export async function decorate(scene, w, uniforms, budget) {
     }
     bevel(threshold, 0, 2.966, 0, 2.704, 0.092, 0.331, 0.011, ivory)
     bevel(threshold, 0, 3.053, 0.158, 2.938, 0.125, 0.089, 0.009, 0xece1c4)
-    for (let i = 0; i < 8; i++) bevel(threshold, 0, 0.008, -i * 0.886, 2.45, 0.036, 0.87, 0.014, 0xf0e3c6)
+    bevel(threshold, 0, 0.009, 0.12, 2.57, 0.024, 0.43, 0.008, 0xc3b69e)
   }
   await batch(flat)
   scene.add(flat)
@@ -951,7 +969,8 @@ export async function decorate(scene, w, uniforms, budget) {
   motes.frustumCulled = false
   scene.add(motes)
   return (p, t, dt, visible) => {
+    for (const select of clipped) select(visible)
     for (const [object, id] of local) object.visible = visible.has(id)
-    for (const update of dynamic) update(p, t, dt)
+    for (const update of dynamic) update(p, t, dt, visible)
   }
 }

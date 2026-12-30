@@ -1,21 +1,51 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { makeWorld } from '../src/world.js'
+import { makeWorld, RUN, STEP } from '../src/world.js'
 import { directions, point, S } from '../src/layout.js'
-import { spawn, slide, tick, floorAt, underfoot, checkpoint } from '../src/play.js'
+import { spawn, slide, tick, exitLight, floorAt, underfoot, checkpoint } from '../src/play.js'
 import { drift, floatBody } from '../src/buoyancy.js'
 
-test('Glazing only occurs on a supporting wall, never a passage or landing', () => {
-  for (let i = 0; i < 6; i++) {
-    const w = makeWorld(i)
-    const windows = w.lights.filter((l) => l.kind === 'window')
-    assert.equal(windows.length, i ? 0 : 2)
-    for (const l of windows) {
-      const id = '' + Math.round(l.c[0] / S) + Math.round(l.c[2] / S)
-      assert.equal(w.rooms[id].links[1], undefined)
-    }
-    if (i >= 4) assert.ok(w.props.every((q) => !['beam', 'capital', 'skylight', 'bush'].includes(q.type)))
+test('The cistern is tiled up to its light wells and has no view outside', () => {
+  const w = makeWorld(0)
+  assert.ok(w.faces.every((q) => q.m === 0 || q.m === 1))
+  assert.equal(w.lights.filter((l) => l.kind === 'well').length, 3)
+  for (const l of w.lights) {
+    assert.notEqual(l.kind, 'window')
+    if (l.kind === 'well') assert.ok(l.c[1] > w.f.height + 1)
   }
+  for (const id of ['36', '35', '34']) {
+    const r = w.rooms[id]
+    assert.ok(r.widths[0] > 4)
+    assert.ok(w.faces.some((q) => q.corners && q.n[1] > 0.3 && Math.abs(q.p[0][2] - r.z + S / 2) < 0.15))
+  }
+  for (const i of [4, 5])
+    assert.ok(makeWorld(i).props.every((q) => !['beam', 'capital', 'skylight', 'bush'].includes(q.type)))
+})
+
+test('The cistern steps match the tread geometry and rise above the water', () => {
+  const w = makeWorld(0)
+  assert.equal(w.ledges.length, 2)
+  for (const s of w.ledges) {
+    const p = { x: s.edge + RUN, z: s.z }
+    assert.equal(underfoot(w, p, w.f.water), 'pool')
+    for (let i = 1; i <= s.count; i++) {
+      p.x = s.edge - (i - 0.5) * RUN
+      assert.ok(Math.abs(floorAt(w, p) - STEP * i) < 1e-6)
+    }
+    assert.equal(underfoot(w, p, w.f.water), 'stone')
+    p.z += s.length + 0.2
+    assert.equal(floorAt(w, p), 0)
+  }
+})
+
+test('There are only two eye drawings, with distinct designs on separate floors', () => {
+  const seen = []
+  for (let i = 0; i < 6; i++)
+    for (const p of makeWorld(i).props) if (p.type === 'eye') seen.push([i, p.motif])
+  assert.deepEqual(seen, [
+    [0, 'eye'],
+    [3, 'iris'],
+  ])
 })
 test('Approaching every ladder stops before the rungs and saves remain safe', () => {
   for (const level of [0, 1]) {
@@ -84,23 +114,39 @@ test('A direct swim ring impact remains bounded across refresh rates', () => {
 test('Motion settles at rest and the zero setting keeps mouse aim steady', () => {
   const w = makeWorld(0),
     p = spawn(w)
-  for (let i = 0; i < 52; i++) tick(w, p, new Set(['KeyW', 'KeyD']), 1 / 60, 1)
+  const sprint = new Set(['KeyW', 'ShiftLeft'])
+  for (let i = 0; i < 52; i++) tick(w, p, sprint, 1 / 60, 1)
+  assert.ok(p.sprintLens > 0.9 && p.sprintLens <= 1 && p.bob > 0.8)
   for (let i = 0; i < 160; i++) tick(w, p, new Set(), 1 / 60, 1)
-  for (const v of [p.sway, p.nod, p.roll]) assert.ok(Math.abs(v) < 0.00001)
+  for (const v of [p.sway, p.nod, p.roll, p.sprintLens]) assert.ok(Math.abs(v) < 0.00001)
   const q = spawn(w)
-  for (let i = 0; i < 60; i++) tick(w, q, new Set(['KeyW']), 1 / 60, 0)
-  assert.deepEqual([q.sway, q.nod, q.roll, q.y], [0, 0, 0, 1.59])
+  for (let i = 0; i < 60; i++) tick(w, q, sprint, 1 / 60, 0)
+  assert.deepEqual([q.sway, q.nod, q.roll, q.y, q.sprintLens], [0, 0, 0, 1.59, 0])
 })
-test('The final door allows walking into the garden before the ending triggers', () => {
+test('The final passage is enclosed, can be retraced and ends deep inside the light', () => {
   const w = makeWorld(5),
     p = spawn(w)
+  assert.ok(w.fields.every((q) => !q.tree && q.z >= 0))
+  assert.ok(w.bottom - w.top > 10)
+  const old = spawn(w, { x: w.ex + 4, z: w.bottom - 4.9 })
+  assert.ok(Math.abs(old.x - w.ex) < 1 && exitLight(w, old) > 0)
+  assert.ok(w.faces.some((q) => q.n[1] === -1 && q.p.every((v) => v[2] <= w.bottom + 1e-6)))
   p.x = w.ex
   p.z = w.bottom + 0.5
   const keys = new Set(['KeyW'])
-  for (let i = 0; i < 180; i++) {
-    const state = tick(w, p, keys, 1 / 60, 1)
-    if (state === 'exit') {
-      assert.ok(p.z < w.bottom - 3)
+  for (let i = 0; i < 180; i++) assert.equal(tick(w, p, keys, 1 / 60, 1), undefined)
+  assert.equal(underfoot(w, p, 0), 'stone')
+  assert.ok(exitLight(w, p) > 0.1 && exitLight(w, p) < 0.45)
+  for (let i = 0; i < 100; i++) slide(w, p, 0.03, 0)
+  assert.ok(p.x - w.ex < 1.2)
+  const restored = spawn(w, checkpoint(w, p))
+  for (let i = 0; i < 190; i++) tick(w, restored, new Set(['KeyS']), 1 / 60, 1)
+  assert.ok(restored.z > w.bottom)
+  assert.equal(exitLight(w, restored), 0)
+  for (let i = 0; i < 380; i++) {
+    if (tick(w, p, keys, 1 / 60, 1) === 'exit') {
+      assert.equal(exitLight(w, p), 1)
+      assert.ok(p.z <= w.top && p.z > w.top - 0.05)
       return
     }
   }

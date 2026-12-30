@@ -3,7 +3,31 @@ import assert from 'node:assert/strict'
 import { makeWorld, STEP, N } from '../src/world.js'
 import { S } from '../src/layout.js'
 import { act, clear, cross, spawn, tick, waterline, floorAt } from '../src/play.js'
-import { visibleRooms } from '../src/visibility.js'
+import { roomIndex, visibleRooms } from '../src/visibility.js'
+
+test('Culled batches keep shared indices and skip uploads for identical visibility', () => {
+  const ranges = [
+    { id: '00', start: 0, end: 3 },
+    { id: '10', start: 3, end: 6 },
+    { start: 6, end: 9 },
+  ]
+  for (const Type of [Uint16Array, Uint32Array]) {
+    const original = Type.from([2, 0, 1, 3, 4, 5, 7, 8, 6])
+    const { active, select } = roomIndex(ranges, original)
+    assert.deepEqual(active, original)
+    const ids = new Set(['10'])
+    assert.equal(select(ids), 6)
+    assert.deepEqual(active.slice(0, 6), original.slice(3))
+    assert.equal(select(new Set(ids)), null)
+    ids.clear()
+    ids.add('00')
+    assert.equal(select(ids), 6)
+    assert.deepEqual(Array.from(active.slice(0, 6)), [2, 0, 1, 7, 8, 6])
+    ids.add('10')
+    assert.equal(select(ids), 9)
+    assert.deepEqual(active, original)
+  }
+})
 
 test('All stair landings map both ways at the same eye height above a dry tread', () => {
   const move = new Set(['KeyW'])

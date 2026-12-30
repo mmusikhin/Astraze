@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { pack } from './world.js'
+import { roomIndex } from './visibility.js'
 import { random } from './layout.js'
 
 // Periodic multiscale noise. G/B store derivatives for animated water normals.
@@ -55,6 +56,22 @@ vec3 haze(vec3 col,float d){
   return mix(col,mist,f*.94);
 }
 `
+export function clipBatch(geo, ranges) {
+  const attr = geo.index
+  const { active, select } = roomIndex(ranges, attr.array)
+  const indices = new T.BufferAttribute(active, 1).setUsage(T.DynamicDrawUsage)
+  geo.setIndex(indices)
+  return (visible) => {
+    const count = select(visible)
+    if (count === null) return
+    geo.setDrawRange(0, count)
+    if (!count) return
+    indices.clearUpdateRanges()
+    indices.addUpdateRange(0, count)
+    indices.needsUpdate = true
+  }
+}
+
 export function architecture(world, uniforms) {
   const [width, height] = pack(world.faces)
   const pos = [],
@@ -95,10 +112,11 @@ export function architecture(world, uniforms) {
       pos.push(...q.p[i])
       nrm.push(...(q.corners?.[i] || q.n))
       types.push(q.m)
+      const trim = Math.min(2, q.w - 1)
       bounds.push(
-        (q.x + 0.5) / width,
+        (q.x + 0.5 + (q.trimStart ? trim : 0)) / width,
         (q.y + 0.5) / height,
-        (q.x + q.w - 0.5) / width,
+        (q.x + q.w - 0.5 - (q.trimEnd ? trim : 0)) / width,
         (q.y + q.h - 0.5) / height,
       )
     }
@@ -128,6 +146,8 @@ export function architecture(world, uniforms) {
   const mat = new T.ShaderMaterial({
     uniforms,
     side: T.DoubleSide,
+    depthFunc: T.EqualDepth,
+    depthWrite: false,
     vertexShader: `
     attribute float kind,curve;
     attribute vec3 seam;
@@ -162,10 +182,9 @@ export function architecture(world, uniforms) {
     varying float m;
     varying vec4 limits;
     uniform sampler2D baked;
-    uniform float mirror;
     uniform vec3 fault[8];
     varying vec4 edgeLight;
-    uniform sampler2D lampMap,tilesMap,paintMap,groundMap;
+    uniform sampler2D lampMap,tilesMap,paintMap,groundMap,causticMap;
     varying vec4 edgeUv;
     varying vec3 wrapUv;
     vec2 ceramic(vec2 coord) {
@@ -178,8 +197,9 @@ export function architecture(world, uniforms) {
       return vec2(joint,rim);
     }
     void main(){
-      if(mirror>.5 && p.y<water-.008) discard;
+      // The clipped prepass already excluded submerged reflections and hidden faces.
       float material=m;
+      bool tunnel=level>4.5 && p.z< -3.2;
       vec3 eye=cameraPosition-p;
       float d=length(eye);
       vec3 v=eye/d;
@@ -191,26 +211,8 @@ export function architecture(world, uniforms) {
         l=mix(l,mix(a,b,smoothstep(limits.x,limits.z,lm.x)),.5);
       }
       l=4.*l*l;
-      if(level<.5) {
-        l*=vec3(.195,.215,.194);
-        if(p.z>28.79 && p.x>=16. && p.x<22.3){
-          l*=.24;
-          // Slanted light through the east windows, including the transom and mullions.
-          float run=22.09-p.x;
-          vec2 at=p.zy+vec2(-.34,.64)*run;
-          float off=mod(at.x+3.2,6.4)-3.2;
-          float softness=.025+run*.012;
-          float windowMask=1.-smoothstep(1.05-softness,1.05+softness,abs(off));
-          windowMask*=1.-smoothstep(1.95-softness,1.95+softness,abs(at.y-2.81));
-          vec2 pane=(vec2(off,at.y-2.81)/vec2(2.24,3.98)+.5)*vec2(4.,6.);
-          vec2 mullion=abs(fract(pane+.5)-.5)*vec2(.56,.6633);
-          windowMask*=mix(.18,.93,smoothstep(.001,.036+softness,min(mullion.x,mullion.y)));
-          windowMask*=.72+.35*noise(at*.96);
-          windowMask*=smoothstep(28.8,29.,at.x);
-          vec3 beam=at.x<28.8?vec3(.38,.72,.68):at.x<35.2?vec3(3.24,2.64,1.72):vec3(1.38,1.82,1.58);
-          l+=beam*max(dot(n,normalize(vec3(1.,.64,-.34))),0.)*windowMask;
-        }
-      } else if(level<1.5)l*=.40;
+      if(level<.5) l*=vec3(.271,.302,.277);
+      else if(level<1.5)l*=.40;
       else if(level<2.5)l*=.59;
       else if(level<3.5)l*=.7;
       else if(level<4.5) l*=vec3(.87,.75,.70);
@@ -225,18 +227,11 @@ export function architecture(world, uniforms) {
       if(wrapUv.z>.5)st=wrapUv.xy;
       vec4 micro=texture2D(grain,st*.65);
       vec4 macro=texture2D(grain,st*.122);
-      vec2 worn=st*vec2(.235,.219);
-      vec3 chip=texture2D(paintMap,worn+.054*macro.gb).rgb;
-      float island=smoothstep(.33,.76,noise(st*.081)+.21*micro.r);
-      chip=mix(vec3(.536,.37,.31),chip,.16+.84*island);
-      float flake=smoothstep(.014,.19,.56-chip.r)+.35*smoothstep(.04,.23,chip.g-chip.r+.15);
-      float streaks=noise(st*vec2(2.4,.155)+micro.gb*.015);
-
       float grainV=texture2D(grain,st*3.).a;
       vec3 base=vec3(.78,.76,.69);
       float ao=1.,spec=0.;
       if(material<1.5 || material>4.5){
-        float tile=material<.5?(level<.5?.245:.16):material<1.5?.213333:material<5.5?.64:.40;
+        float tile=material<.5?(level<.5?.20:tunnel?.15:.16):material<1.5?(level<.5?.20:.213333):material<5.5?.6:.40;
         vec2 coord=st/tile;
         vec2 edge=ceramic(coord);
         float tileNoise=texture2D(grain,(floor(coord)+.5)/256.,-8.).a-.5;
@@ -245,33 +240,36 @@ export function architecture(world, uniforms) {
         else if(material<5.5)base=vec3(.65,.62,.54);
         else base=level>1.5&&level<2.5?vec3(.68,.66,.54):vec3(.57,.48,.36);
         if(material>.5&&material<1.5&&level>.5&&level<1.5&&abs(mod(p.x+3.2,6.4)-3.2)<.18)base*=vec3(.12,.22,.33);
-        float dirt=mix(.28,.62,macro.r);
+        if(tunnel)base=material<.5?vec3(.76,.802,.746):material<5.5?vec3(.62,.65,.59):vec3(.425,.44,.416);
+        float dirt=mix(.23,.61,macro.r);
         vec3 ceramicScan=texture2D(tilesMap,coord*.125).rgb;
         base*=clamp(.65+ceramicScan.r*1.11+ceramicScan.g*.45,.45,1.18);
         if(material<.5 && abs(n.y)<.2 && edgeLight.w<.1) {
           float line=floor(p.y/tile);
-          float sea=level<.5?6.:level<1.5?9.:8.;
-          if(line==sea||line==sea-3.)base*=level<.5?vec3(.18,.43,.45):level<1.5?vec3(.18,.44,.68):vec3(.35,.47,.29);
-          if(line>sea && level<.5){
-            float oldPaint=smoothstep(.022,.24,p.y-(sea+1.)*tile-.13*streaks);
-            base=mix(base,vec3(.62,.67,.59)*(.27+chip.rrr*1.21),oldPaint);
-            edge=mix(edge,vec2(1.,0.),oldPaint);
-          }
-          float run=exp(-abs(p.y-(sea-.2)*tile)*.72);
-        streaks*=smoothstep(.15,.55,macro.r+.27*micro.r);
-          float scale=smoothstep(.46,.88,.36*micro.r+.43*streaks+.29*macro.r)*run;
-          base=mix(base,vec3(.16,.073,.03),scale*.7);
-          base*=1.-.33*flake*(.25+run);
+          float sea=level<.5?3.:level<1.5?9.:8.;
+          if(level<.5){
+            // A single course of glazed bottle green just touches the water.
+            if(line<sea && abs(p.x-19.2)>3.2)base*=vec3(.21,.49,.485);
+          }else if(tunnel){
+            if(line==7.||line<1.)base*=vec3(.22,.38,.35);
+          }else if(line==sea||line==sea-3.)base*=level<1.5?vec3(.18,.44,.68):vec3(.35,.47,.29);
+          float run=exp(-abs(p.y-water)*1.44);
+          float streaks=noise(st*vec2(2.4,.155)+micro.gb*.015)*smoothstep(.15,.55,macro.r+.27*micro.r);
+          float scale=smoothstep(.45,.85,.39*micro.r+.43*streaks+.29*macro.r)*run;
+          base=mix(base,vec3(.13,.11,.056),scale*.66);
+          base*=1.-.095*streaks*(.24+run);
         }
-        base*=mix(dirt,1.,edge.x)*(1.+tileNoise*.135+(micro.r-.5)*.09+edge.y*.065+.045*(grainV-.5));
+        base*=mix(dirt,1.,edge.x)*(1.+tileNoise*.135+(micro.r-.5)*.09+edge.y*.095+.045*(grainV-.5));
         if(level>2.5 && level<3.5 && material>5.5 && p.y<.02){
           float x=p.x,z=p.z;
           float growth=sin(x*.88+sin(z*1.11)*1.32)+.82*cos(.82*z-.52*x)
             +.47*sin(z*1.8+x*1.69)+.19*sin(4.5*x-3.85*z);
           float damp=growth+.43*(micro.r-.5)+.19*(grainV-.5)+(.5-edge.x)*.18;
-          base*=1.-.39*smoothstep(-.05,.73,damp);
+          float jointDistance=.5-max(abs(fract(coord.x)-.5),abs(fract(coord.y)-.5));
+          float root=smoothstep(-1.32,.42,damp)*(1.-smoothstep(.0,.11+.2*micro.r,jointDistance));
+          base*=1.-.33*root-.39*smoothstep(-.05,.73,damp);
           vec3 moss=texture2D(groundMap,p.xz*.4).rgb;
-          base=mix(base,moss*moss*vec3(.55,.65,.36),smoothstep(.32,.89,damp));
+          base=mix(base,moss*moss*vec3(.55,.65,.36),smoothstep(.18,.84,damp+.29*root));
         }
         if(material<.5){
           float wet=exp(-abs(p.y-water)*3.);
@@ -279,19 +277,43 @@ export function architecture(world, uniforms) {
           float stain=smoothstep(.57,.82,micro.r*.39+macro.r*.55+grainV*.12);
           base*=1.-vec3(.25,.19,.09)*stain*(.3+wet);
 
-          vec3 b=normalize(n+vec3(micro.g-.5,micro.b-.5,micro.r-.5)*.046);
-          float fres=pow(1.-clamp(dot(b,v),0.,1.),4.);
-          spec=(.016+.30*fres)*edge.x;
+          // The glaze rounds over the mortar. The tile's face is almost flat but
+          // individual kiln distortions break the light along a grazing angle.
+          vec2 tc=fract(coord)-.5;
+          vec2 bevel=sign(tc)*smoothstep(.405,.486,abs(tc))*edge.x;
+          vec2 bow=bevel*.112+tc*(.019+.019*tileNoise)+.017*(micro.gb-.5);
+          vec3 tilt=abs(n.y)>.75?vec3(bow.x,0.,bow.y):abs(n.x)>.7?vec3(0.,bow.y,bow.x):vec3(bow,0.);
+          vec3 b=normalize(n+tilt);
+          float fres=pow(1.-clamp(abs(dot(b,v)),0.,1.),4.);
           vec3 rv=reflect(-v,b);
-          vec2 cell=floor(p.xz/6.4+.5);
+          vec2 cell=floor((p.xz+n.xz*.08)/6.4+.5);
           vec4 lamp=texture2D(lampMap,(cell+.5)/7.);
           vec3 delta=lamp.xyz-p;
-          float shininess=max(0.,dot(rv,normalize(delta)));
-          float local=1.-smoothstep(2.5,3.2,max(abs(p.x-cell.x*6.4),abs(p.z-cell.y*6.4)));
-          spec+=pow(shininess,59.)*11./(3.+dot(delta,delta))*(.38+edge.x)*max(0.,lamp.w)*local;
+          vec2 spread=abs(rv.xz*max(0.,delta.y)/max(.015,rv.y)-delta.xz);
+          vec2 ext=lamp.w>1.5?vec2(1.24,.87):vec2(.86,.5);
+          vec2 bound=spread-ext;
+          float rough=.22+length(delta)*(.041+micro.r*.055);
+          float streak=1.-smoothstep(-rough,rough,max(bound.x,bound.y));
+          float gloss=streak*smoothstep(.02,.15,rv.y)*step(.02,delta.y)*clamp(lamp.w,0.,1.);
+          float spot=max(0.,dot(rv,normalize(delta)));
+          float local=1.-smoothstep(2.96,3.35,max(abs(p.x-cell.x*6.4),abs(p.z-cell.y*6.4)));
+          spec=(.014+.29*fres+local*(.44*gloss+pow(spot,42.)*8.*max(0.,lamp.w)/(5.+dot(delta,delta))))*edge.x;
+          if(tunnel)spec=.05*fres*edge.x;
         }
         if(material>4.5&&material<5.5)base*=.94+.12*grainV;
       }else if(material<3.5){
+        // Offset continuous wall planes independently. Change orientation and
+        // scale across floors so even the long parapets have no repeating band.
+        float plane=dot(n,p);
+        float shift=fract(plane*.3271+level*.618);
+        vec2 axis=mix(vec2(.184,.193),vec2(.29,.239),shift);
+        vec2 worn=st*axis+vec2(shift,fract(plane*.517-level*.39));
+        worn.y+=(shift-.5)*.27*st.x;
+        if(shift<.5)worn.x=-worn.x;
+        vec3 chip=texture2D(paintMap,worn+.09*macro.gb).rgb;
+        float island=smoothstep(.33,.76,noise(st*.081)+.21*micro.r);
+        chip=mix(vec3(.536,.37,.31),chip,.16+.84*island);
+        float flake=smoothstep(.014,.19,.56-chip.r)+.35*smoothstep(.04,.23,chip.g-chip.r+.15);
         base=material>2.5?vec3(.89,.74,.69):level>4.5?vec3(.92,.9,.82):vec3(.82,.71,.55);
         float uneven=.87+.1*micro.r+.08*macro.r+.13*(grainV-.5)+.07*(micro.a-.5);
         float wear=smoothstep(.57,.87,macro.r+micro.r*.16+grainV*.03);
@@ -307,15 +329,19 @@ export function architecture(world, uniforms) {
         vec3 sod=texture2D(groundMap,p.xz*.38).rgb;
         base=sod*sod*vec3(.27,.53,.17)*(.48+macro.r);
       }
-      if(water>.01 && !(level>1.5 && p.y>.285)){
-        float fall=exp(-max(0.,p.y-water)*1.4);
-        vec2 u=(p.xz+vec2(.58,-.34)*p.y)*.37;
-        vec2 w=texture2D(grain,u*.5+time*.013).gb;
-        float a=noise(u+w*.037+vec2(.04,-.032)*time);
-        float c=noise(u.yx*1.34-w*.054+time*.048);
-        float filaments=pow(max(0.,1.-abs(a+c-1.)),13.);
-        l*=1.+fall*(filaments*.43+.12*(a-.5));
-        if(p.y<water)base*=vec3(.33,.86,.81);
+      if(water>.01 && p.y<water+2.6 && !(level>1.5 && p.y>.285)){
+        // Sunlight crosses the moving surface once on the way down and the bounced
+        // light grazes the lower tiles. Use a second drifting lobe to avoid a flat scroll.
+        float fall=exp(-max(0.,p.y-water)*1.44);
+        vec2 u=(p.xz+vec2(.49,-.41)*p.y)*.36;
+        vec2 warp=(texture2D(grain,u*.49+time*.021).gb-.5)*.069;
+        float ca=texture2D(causticMap,u+warp+time*vec2(.012,-.026)).r;
+        float cb=texture2D(causticMap,u.yx*.88-warp.yx+time*vec2(.026,.017)).r;
+        float filaments=ca*cb+.45*max(ca,cb);
+        float energy=smoothstep(.075,.86,l.g);
+        l*=1.+fall*(filaments-.31)*(.39+.75*energy);
+        if(p.y<water)base*=vec3(.44,.9,.855);
+        else l+=vec3(.016,.052,.045)*fall*filaments*(.38+energy);
       }
       vec3 ambient=level<.5?vec3(.007,.013,.017):level<2.5?vec3(.023,.037,.045):vec3(.057,.056,.059);
       if(level>3.5 && abs(n.y)<.1){
@@ -327,25 +353,32 @@ export function architecture(world, uniforms) {
         float beam=smoothstep(.44,1.8,dot(l,vec3(.31,.53,.16)));
         color+=vec3(.11,.077,.042)*beam*min(1.,d*.17);
       }
-      if(level<.5 && p.z>22.4 && cameraPosition.z>22.4 && abs(p.x-19.2)<3.2 && abs(cameraPosition.x-19.2)<3.2){
-        float fog=0.;
-        for(int i=0;i<10;i++){
-          vec3 pos=mix(p,cameraPosition,(float(i)+grainV)*.1);
-          vec2 strike=pos.zy+vec2(-.34,.64)*(22.09-pos.x);
-          fog+=(1.-smoothstep(.84,1.34,abs(strike.x-32.)))*(1.-smoothstep(1.59,2.1,abs(strike.y-2.81)));
-        }
-        color+=vec3(.031,.024,.011)*fog*d*.16;
-      }
       color=haze(color,d);
-      if(level>4.5 && p.z< -9.){
-        float depth=smoothstep(12.,32.,-p.z);
-        // Fade into the tree line below the skyline without a hard far-plane edge.
-        color=mix(color,vec3(.76,.87,.725),depth);
+      if(tunnel) {
+        float run=-p.z-3.2;
+        float pool=smoothstep(4.,12.8,run);
+        float veil=pool*pool;
+        float rim=1.-smoothstep(0.,.19,min(p.y,3.-p.y));
+        color*=1.-.22*rim*step(.5,1.-abs(n.y));
+        color+=vec3(1.,.992,.935)*(veil*(.28+2.3*pool)+.049*pool);
+        if(material>5.5) {
+          float glint=1.-smoothstep(.0,.73,abs(p.x-25.6)+.082*(micro.g-.5));
+          color+=vec3(.49,.54,.48)*glint*pool;
+        }
       }
       gl_FragColor=vec4(color,1.);
     }`,
   })
-  return new T.Mesh(geo, mat)
+  const rooms = Object.values(world.rooms)
+  const ranges = rooms.map((r, i) => ({
+    id: r.id,
+    start: r.floor * 6,
+    end: (rooms[i + 1]?.floor ?? world.tail) * 6,
+  }))
+  ranges.push({ id: world.f.end, start: world.tail * 6, end: idx.length })
+  const mesh = new T.Mesh(geo, mat)
+  mesh.userData.select = clipBatch(geo, ranges)
+  return mesh
 }
 
 export function skyDome(uniforms) {
@@ -368,20 +401,6 @@ export function skyDome(uniforms) {
       vec3 col=mix(vec3(1.86,1.97,2.4),vec3(.28,.65,1.45),sqrt(h));
       col=mix(col,vec3(3.35,3.15,3.05),smoothstep(.74,1.05,f));
       col+=vec3(9.,7.,4.)*pow(max(0.,dot(dir,normalize(vec3(.73,1.,-.38)))),32.);
-      if(level>4.5 && dir.z<0.){
-        float az=atan(dir.x,-dir.z);
-        if(dir.y<.34){
-          float ridge=.132+.082*sin(az*5.6-.32)+.064*noise(vec2(az*1.6,.5))+.019*noise(vec2(az*7.7,.1));
-          float hill=.052+.046*cos(az*8.15-.95)+.029*noise(vec2(az*2.9,.26))+.015*noise(vec2(az*13.9,.36));
-          float grove=.009+.022*sin(az*19.4)+.036*noise(vec2(az*8.3,.5))+.023*noise(vec2(az*61.,.95));
-          col=mix(col,vec3(.69,.85,.98)+.34*smoothstep(0.,.12,ridge-dir.y),1.-smoothstep(ridge-.008,ridge+.001,dir.y));
-          col=mix(col,vec3(.51,.65,.64)+.5*smoothstep(0.,.128,hill-dir.y),1.-smoothstep(hill-.008,hill+.002,dir.y));
-          col=mix(col,vec3(.33,.45,.29)+.54*smoothstep(0.,.087,grove-dir.y),1.-smoothstep(grove-.007,grove+.001,dir.y));
-          col=mix(vec3(.76,.87,.725),col,smoothstep(-.044,.013,dir.y));
-        }
-        float sun=max(0.,dot(dir,normalize(vec3(.084,.19,-1.))));
-        col+=vec3(1.58,1.23,.7)*pow(sun,71.)*smoothstep(-.04,.046,dir.y)+vec3(8.,6.,4.)*pow(sun,1810.);
-      }
       gl_FragColor=vec4(col,1.);
     }`,
     }),

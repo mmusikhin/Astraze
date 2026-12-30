@@ -52,6 +52,11 @@ function tuft(rng, flora) {
         p = base.clone().addScaledVector(flora ? new V(1, 0, 0) : axis, s * s * bend)
       p.y = h * s
       const color = [0.064 + 0.096 * s, 0.116 + 0.175 * s, 0.017 + 0.024 * s]
+      if (!flora && j === 2) {
+        const tip = v(p, color)
+        indices.push(tip - 2, tip - 1, tip)
+        continue
+      }
       const b = v(p.clone().addScaledVector(lateral, -w * (1 - 0.96 * s)), color)
       v(p.clone().addScaledVector(lateral, w * (1 - 0.96 * s)), color)
       if (j) strip(b - 2)
@@ -78,8 +83,8 @@ function tuft(rng, flora) {
     }
     const c = new V(0.062, 0.389, 0)
     const core = v(c, [1, 1, 1], 0.181, 0.821, 2)
-    for (let j = 0; j <= 16; j++) {
-      const a = (j * tau) / 16,
+    for (let j = 0; j <= 12; j++) {
+      const a = (j * tau) / 12,
         x = Math.cos(a),
         z = Math.sin(a)
       const mid = v(
@@ -212,6 +217,9 @@ export async function meadow(scene, w, u, budget) {
     varying vec3 tint,tex;varying float depth;
     void main(){
       vec3 world=(instanceMatrix*vec4(position,1.)).xyz;
+      // Sparse joints carry single blades. Only the deeper turf has a dense underlayer.
+      if(level<3.5 && detail.z>.5 && detail.z<1.5 && length(instanceMatrix[0].xyz)<.71)
+        world.y=-.024;
       float height=world.y;
       float wave=sin(time*1.35+world.z*1.9+world.x)*.55+sin(time*2.7+world.x*3.2)*.23;
       world.x+=min(detail.z<2.5?.081:.051,height*height*.3)*wave*(level>4.5?1.:.22);
@@ -275,17 +283,26 @@ export async function meadow(scene, w, u, budget) {
           wz = z + field.z,
           lush = growth(wx, wz)
         const large = Math.sin(wx * 1.72 + wz * 0.49) * Math.cos(wz * 1.13 + wx * 0.7)
-        const density = w.index === 3 ? T.MathUtils.smoothstep(lush + rng() * 0.52, 0.06, 1.1) : 1
+        let density = 1
+        if (w.index === 3) {
+          // A few runners escape the main mat along the damp 40 cm tile joints.
+          const joint = Math.min(
+            Math.abs(wx - Math.round(wx / 0.4) * 0.4),
+            Math.abs(wz - Math.round(wz / 0.4) * 0.4),
+          )
+          density = T.MathUtils.smoothstep(lush + rng() * 0.53, -0.15, 1.22)
+          if (!flora && joint < 0.024 && lush > -1.12) density = Math.max(density, 0.21 + 0.21 * rng())
+        }
         if (w.entry && wz > w.entry.z - 0.68 && Math.abs(wx - w.entry.x) < 1.48) continue
-        if (density < 0.1 || rng() > density + 0.25) continue
-        if (w.index === 5 && Math.abs(wx - w.ex) < 1.32 && wz < w.bottom + 0.57 && wz > w.bottom - 6.82)
-          continue
+        if (density < (flora ? 0.49 : 0.064) || rng() > density + 0.12) continue
+        if (w.index === 5 && Math.abs(wx - w.ex) < 1.32 && wz < w.bottom + 0.57) continue
         if (w.index === 3 && w.blocks.some((b) => Math.abs(wx - b.x) < b.w && Math.abs(wz - b.z) < b.l))
           continue
-        const k = (0.74 + 0.68 * rng() + 0.19 * large) * (1.01 + 0.105 * lush) * (0.44 + 0.56 * density)
+        const k = (0.74 + 0.68 * rng() + 0.19 * large) * (1.01 + 0.105 * lush) * (0.21 + 0.79 * density)
         o.position.set(wx, -0.013, wz)
         o.rotation.set(0, 6.28 * rng(), 0)
-        o.scale.set(flora ? 1 : 1.13, k, flora ? 1 : 1.13)
+        const spread = flora ? 1 : 0.105 + 1.025 * density
+        o.scale.set(spread, k, spread)
         if (flora) {
           o.rotation.z = (rng() - 0.5) * 0.51
           o.scale.multiplyScalar(0.47 + rng() * 0.52)
@@ -314,17 +331,11 @@ export async function meadow(scene, w, u, budget) {
       scene.add(mesh)
     }
   }
-  // Narrow poplars in the gallery, rounder branching trees in the open meadow.
+  // Trees only grow under the gallery skylights.
   for (const species of [0, 1]) {
     const shrubs = []
     for (const f of w.fields) {
       const put = (x, z, size) => shrubs.push({ field: f, x: f.x + x, z: f.z + z, size })
-      if (f.kind === 'yard') {
-        if (f.z < w.bottom - 7) {
-          put((species ? 1 : -1) * (1.56 + rng() * 0.76), rng() * 3.8 - 1.85, 0.89 + rng() * 1.23)
-          if (f.x !== w.ex || !species) put((species ? 1 : -1) * 2.16, -4 - rng() * 4, 0.96 + rng() * 1.35)
-        } else if (Math.abs(f.x - w.ex) > 2 && species === 0) put(-Math.sign(f.x - w.ex) * 1.89, -1.65, 1.43)
-      }
       if (f.tree?.species === species)
         put(f.tree.x, f.tree.z, species === 1 ? 0.75 + rng() * 0.46 : 0.89 + rng() * 0.4)
     }
@@ -345,9 +356,7 @@ export async function meadow(scene, w, u, budget) {
       o.updateMatrix()
       // Keep every wind-blown leaf on the correct side of the nearest solid wall.
       const bounds = new T.Box3().setFromBufferAttribute(geometry.attributes.position).applyMatrix4(o.matrix)
-      if (s.field.kind === 'yard') {
-        o.position.z -= Math.max(0, bounds.max.z - w.bottom + 0.26)
-      } else {
+      {
         const spreadX = Math.max(Math.abs(bounds.min.x - s.x), Math.abs(bounds.max.x - s.x))
         const spreadZ = Math.max(Math.abs(bounds.min.z - s.z), Math.abs(bounds.max.z - s.z))
         const margin = S / 2 - 0.245
@@ -370,7 +379,7 @@ export async function meadow(scene, w, u, budget) {
   }
   return (visible) => {
     for (const { field, meshes } of patches) {
-      const on = field.kind === 'yard' ? visible.has(w.f.end) : visible.has(field.id)
+      const on = visible.has(field.id)
       for (const mesh of meshes) mesh.visible = on
     }
   }

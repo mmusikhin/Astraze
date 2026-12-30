@@ -6,11 +6,13 @@ const icon = read('star.svg').match(/<g[\s\S]*<\/g>/)[0]
 const css = read(src.match(/href="(.+?\.css)"/)[1])
 let bundle = read(src.match(/src="(.+?\.js)"/)[1])
 const data = {}
-for (let i = 0; i < 6; i++) data['./light/' + i + '.png'] = embed('light/' + i + '.png', 'image/png')
+for (const x of fs.readdirSync('dist/light').filter((file) => file.endsWith('.png')))
+  data['./light/' + x] = embed('light/' + x, 'image/png')
 for (const x of fs.readdirSync('dist').filter((file) => file.endsWith('.ogg')))
   data['./' + x] = embed(x, 'audio/ogg')
 for (const x of fs.readdirSync('dist/material').filter((file) => file.endsWith('.webp')))
   data['./material/' + x] = embed('material/' + x, 'image/webp')
+data['./material/caustic.png'] = embed('material/caustic.png', 'image/png')
 if (!bundle.includes('ASTRAZE_ASSETS')) throw Error('Missing local asset resolver')
 const html = src
   .replace(/<link rel="icon"[^>]+>/, '<link rel="icon" href="' + embed('star.svg', 'image/svg+xml') + '">')

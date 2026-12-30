@@ -2,7 +2,7 @@ import { View } from './render.js'
 import { Acoustics } from './audio.js'
 import { makeWorld } from './world.js'
 import { floors, point, route, S } from './layout.js'
-import { act, checkpoint, clear, cross, spawn, target, tick } from './play.js'
+import { act, checkpoint, clear, cross, exitLight, spawn, target, tick } from './play.js'
 
 const el = (id) => document.getElementById(id)
 const canvas = el('world'),
@@ -211,7 +211,7 @@ canvas.addEventListener('webglcontextrestored', () => location.reload())
 function renderScene() {
   if (mode === 'home' || mode === 'confirm' || (mode === 'options' && returnTo === 'home')) {
     view.draw(
-      { ...p, x: 18.66, z: 37.96, y: 1.55, yaw: 0.225, pitch: -0.065, roll: 0 },
+      { ...p, x: 19.92, z: 40.55, y: 1.55, yaw: 0.406, pitch: -0.065, roll: 0 },
       worldTime,
       1 / 60,
       true,
@@ -232,6 +232,7 @@ async function load(index, snapshot = null) {
   nextCue = 2
   saveAt = 0
   helpTime = 0
+  sound.inside = false
   sound.level = index
   sound.mix()
   // Keep the loading fade up when resuming directly on a threshold.
@@ -315,6 +316,8 @@ async function climb(back = false) {
   chapterTime = noticeTime = controlTime = helpTime = 0
   el('prompt').textContent = ''
   if (!back && w.index === 5) {
+    // Show the last fully exposed frame before the white end card.
+    view.draw(p, worldTime, 0, false)
     setMode('climb')
     el('fade').style.transitionDuration = '.7s'
     el('fade').style.opacity = 1
@@ -344,6 +347,7 @@ async function climb(back = false) {
     roll,
     nod,
     inertia,
+    sprintLens: p.sprintLens,
     step,
     yaw,
     pitch,
@@ -379,7 +383,7 @@ function interact() {
 }
 function hint() {
   const id = '' + Math.round(p.x / S) + Math.round(p.z / S)
-  if (!w.rooms[id]) return 'Climb the stairs.'
+  if (!w.rooms[id]) return w.index === 5 && p.z < w.bottom ? 'Follow the light.' : 'Climb the stairs.'
   const targets = w.goals.filter((a) => !p.done[a.i])
   const aim = targets[0]?.id || w.f.end
   const path = route(w.rooms, id, aim)
@@ -506,6 +510,14 @@ function frame(now) {
       climb(crossing === 'back').catch(error)
       return
     }
+  }
+  if (w.index === 5) {
+    const inside = p.z < w.bottom - 0.24
+    if (sound.inside !== inside) {
+      sound.inside = inside
+      sound.mix()
+    }
+    if (exitLight(w, p) > 0.1) helpTime = noticeTime = 0
   }
   if (clock > saveAt) {
     remember()

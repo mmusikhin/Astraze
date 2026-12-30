@@ -29,6 +29,8 @@ for (const [index, f] of floors.entries()) {
     const dimensions = pack(w.faces)
     const img = readFileSync('public/light/' + index + '.png')
     assert.deepEqual([img.readUInt32BE(16), img.readUInt32BE(20)], dimensions)
+    const probe = readFileSync('public/light/probe' + index + '.png')
+    assert.deepEqual([probe.readUInt32BE(16), probe.readUInt32BE(20)], [7 * 96, 7 * 48])
     for (const room of Object.values(r)) {
       assert.ok(route(r, f.start, room.id))
       room.links.forEach((to, d) => {

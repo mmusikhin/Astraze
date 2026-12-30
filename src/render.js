@@ -2,7 +2,8 @@ import * as T from 'three'
 import { architecture, noiseMap, skyDome, sharedGLSL } from './surface.js'
 import { decorate } from './props.js'
 import { materials, asset } from './materials.js'
-import { cross, waterline } from './play.js'
+import { cross, exitLight, waterline } from './play.js'
+import { slot } from './world.js'
 import { visibleRooms } from './visibility.js'
 import { meadow } from './plants.js'
 
@@ -20,9 +21,20 @@ float sunVolume(vec2 uv, float depth){
   float seed=texture2D(grain,gl_FragCoord.xy/256.).a;
   vec3 p=eye+strideV*seed;
   float shaft=0.;
-  float height=level<3.?6.25:6.4;
+  float height=level<.5?5.6:level<3.?6.25:6.4;
   for(int j=0;j<12;j++){
     vec2 cell=floor(p.xz/6.4+.5);
+    if(level<.5) {
+      // Intersect both lips of a tiled shaft. Only light that gets through both
+      // reaches the humid air below the opening.
+      vec2 dir=vec2(.54,.30);
+      vec2 entry=p.xz+dir*(height-p.y)-cell*6.4-vec2(${slot.x},${slot.z});
+      vec2 sides=max(abs(entry),abs(entry+dir*${slot.depth}))-vec2(${slot.halfX},${slot.halfZ});
+      float inside=step(abs(cell.x-3.),.1)*step(4.,cell.y)*step(cell.y,6.);
+      shaft+=inside*(1.-smoothstep(-.095,.19,max(sides.x,sides.y)))*(1.-smoothstep(height-.1,height,p.y));
+      p+=strideV;
+      continue;
+    }
     float radius=-textureLod(lampMap,(cell+.5)/7.,0.).w;
     vec2 projected=p.xz-cell*6.4+vec2(.73,-.38)*(height-p.y+.25);
     float edge=max(abs(projected.x),abs(projected.y));
@@ -41,7 +53,7 @@ void main(){
     c+=max(vec3(0.),min(b,vec3(8.))-.66);
   }
   float scattering=0.;
-  if((level>1.5&&level<2.5)||(level>3.5&&level<4.5)){
+  if(level<.5||(level>1.5&&level<2.5)||(level>3.5&&level<4.5)){
     float z=texture2D(depthTex,vUv).r;
     float depth=nearZ*farZ/(farZ-z*(farZ-nearZ));
     scattering=sunVolume(vUv,depth)/15.;
@@ -134,11 +146,11 @@ vec3 pool(vec3 color,vec2 uv){
       foam+=amount*smoothstep(.35,.91,textureLod(grain,q*1.9+time*.143,0.).r);
     }
   }
-  float amp=level>.5&&level<1.5?1.59:1.;
+  float amp=level<.5?.71:level<1.5?1.39:.93;
   vec3 normal=normalize(vec3(wave.x*.19*amp,1.,wave.y*.19*amp));
   float facing=clamp(dot(normal,-normalize(ray)),0.,1.);
-  float F=.115+.84*pow(1.-facing,3.8);
-  vec2 delta=wave*vec2(.055,.107)*amp/(1.+.11*t);
+  float F=.066+.91*pow(1.-facing,4.35);
+  vec2 delta=wave*vec2(.055,.107)*amp*smoothstep(.0,.28+.054*t,depth-t)/(1.+.11*t);
   float rimDist=length(q-buoy);
   float nearRing=1.-smoothstep(.48,.84,rimDist);
   vec2 mr=vec2(uv.x,1.-uv.y)+delta*(1.-nearRing*.88);
@@ -151,7 +163,7 @@ vec3 pool(vec3 color,vec2 uv){
   vec3 scatter=level<.5?vec3(.001,.036,.034):vec3(.018,.19,.24);
   vec3 body=floorCol*trans+scatter*(1.-trans)*(.26+min(1.,length(floorCol)));
   body+=vec3(.06,.18,.19)*rip;
-  vec3 surface=mix(body,reflection,F)+reflection*.085;
+  vec3 surface=mix(body,reflection,F)+reflection*.057;
   if(nearRing>0.){
     float contact=abs(rimDist-.355);
     float shadow=abs(length(q+vec2(.02,.04)-buoy)-.355);
@@ -191,15 +203,15 @@ void main(){
   if(water>.01)c=pool(c,uv);
   vec4 glow=texture2D(bloom,uv);
   vec3 light=glow.rgb;
-  c+=light*.225+vec3(.049,.039,.023)*glow.a*15.;
-  c+=dazzle*(.45+c*2.35+light*1.6)*vec3(1.,.945,.84);
+  c+=light*.193+(level<.5?vec3(.036,.039,.029):vec3(.049,.039,.023))*glow.a*15.;
+  c+=dazzle*(.061+c*1.75+light*1.7)*vec3(1.,.97,.91);
   c*=exposure*(1.-.56*dot(center,center));
   c=film(c);
   c=pow(c,vec3(.467));
   c=mix(c,vec3(dot(c,vec3(.24,.65,.11))),.09);
   c+=vec3(.007,.009,.011);
   float dust=texture2D(grain,(gl_FragCoord.xy+floor(time*19.)*vec2(17.,31.))/256.).a;
-  c+=(dust-.5)*.031;
+  c+=(dust-.5)*.022;
   if(abs(passage.w)>.5) {
     vec3 ray=(rayMatrix*vec4(uv*2.-1.,1.,1.)).xyz-eye/farZ;
     float t=(passage.z-eye.z)/ray.z;
@@ -207,7 +219,7 @@ void main(){
     if(ray.z*passage.w<0. && t>=0. && t<z+.003 && abs(at.x)<1.382 && at.y>=-.002 && at.y<2.945)
       c=texture2D(upstairs,uv).rgb;
   }
-  gl_FragColor=vec4(mix(c,vec3(1.),smoothstep(.24,1.,dazzle)),1.);
+  gl_FragColor=vec4(mix(c,vec3(1.),smoothstep(.15,1.,dazzle)),1.);
 }`
 export class View {
   constructor(canvas, sharedRenderer = null) {
@@ -243,6 +255,8 @@ export class View {
         refl: this.ref.texture,
         bloom: this.glow.texture,
         level: 0,
+        ceiling: 0,
+        probeMap: null,
         time: 0,
         water: 0,
         mirror: 0,
@@ -265,6 +279,10 @@ export class View {
         stride: Array.from({ length: 5 }, () => new T.Vector4()),
         lampMap: null,
         groundMap: null,
+        paintMap: null,
+        leavesMap: null,
+        barkMap: null,
+        causticMap: null,
       }).map(([k, value]) => [k, { value }]),
     )
     const pass = (fragmentShader) =>
@@ -322,6 +340,7 @@ export class View {
       m.dispose()
     }
     this.u.baked.value.dispose()
+    this.u.probeMap.value.dispose()
     this.u.lampMap.value?.dispose()
     this.scene = null
   }
@@ -343,8 +362,9 @@ export class View {
       started = performance.now()
     }
     const { index, f } = world
-    const [light] = await Promise.all([
+    const [light, probe] = await Promise.all([
       this.loader.loadAsync(asset('./light/' + index + '.png')),
+      this.loader.loadAsync(asset('./light/probe' + index + '.png')),
       materials(index, this.u),
     ])
     light.flipY = false
@@ -360,12 +380,18 @@ export class View {
     this.entered = false
     const u = this.u
     u.baked.value = light
+    probe.flipY = false
+    probe.minFilter = T.LinearFilter
+    probe.generateMipmaps = false
+    u.probeMap.value = probe
+    u.ceiling.value = f.height
     // Index specular sources by room instead of choosing three relative to the moving camera.
     const cells = new Float32Array(7 * 7 * 4)
     for (const l of world.lights) {
       const [x, y, z] = l.c,
         i = (Math.round(x / 6.4) + 7 * Math.round(z / 6.4)) * 4
-      if (z >= -3.2 && i >= 0 && i < cells.length) cells.set([x, y, z, l.kind === 'strip' ? 0.17 : 1], i)
+      if (z >= -3.2 && i >= 0 && i < cells.length)
+        cells.set([x, y, z, l.kind === 'strip' ? 0.17 : l.kind === 'well' ? 2 : 1], i)
     }
     for (const room of Object.values(world.rooms))
       if (room.aperture)
@@ -392,6 +418,7 @@ export class View {
     scene.background = u.mist.value
     // Reject covered tile and plaster fragments before the expensive material shader.
     const shell = architecture(world, u)
+    this.select = shell.userData.select
     const depth = new T.Mesh(
       shell.geometry,
       new T.ShaderMaterial({
@@ -399,7 +426,7 @@ export class View {
         side: T.DoubleSide,
         colorWrite: false,
         vertexShader: `varying float height;void main(){height=position.y;gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);}`,
-        fragmentShader: `uniform float mirror,water;varying float height;void main(){if(mirror>.5&&height<water-.008)discard;gl_FragColor=vec4(0.);}`,
+        fragmentShader: `uniform float mirror,water;varying float height;void main(){if(mirror>.5&&height<water-min(.085,water*.35))discard;gl_FragColor=vec4(0.);}`,
       }),
     )
     depth.renderOrder = -2
@@ -490,12 +517,13 @@ export class View {
     const { x, z, y, yaw, pitch, roll } = player
     const sway = menu ? 0 : player.sway || 0
     cam.position.set(x + Math.cos(yaw) * sway, y, z - Math.sin(yaw) * sway)
+    const fov = 69 + (menu ? 0 : (player.sprintLens || 0) * 2.45)
+    if (Math.abs(cam.fov - fov) > 0.001) {
+      cam.fov = fov
+      cam.updateProjectionMatrix()
+    }
     cam.rotation.set(pitch + (menu ? 0 : player.nod || 0), yaw, roll, 'YXZ')
-    u.dazzle.value =
-      world.index === 5
-        ? T.MathUtils.smoothstep(world.bottom - z, -0.82, 3.14) *
-          (1 - T.MathUtils.smoothstep(Math.abs(x - world.ex), 1.35, 2.1))
-        : 0
+    u.dazzle.value = exitLight(world, player)
     u.passage.value.w = 0
     u.upstairs.value = null
     const visible = visibleRooms(world, cam.position)
@@ -559,6 +587,7 @@ export class View {
       Math.cos(player.step * Math.PI),
     )
     u.buoy.value.set(-90, -90)
+    this.select(visible)
     this.animation(player, t, dt, visible)
     this.plants?.(visible)
     r.info.reset()

@@ -65,4 +65,27 @@ with sync_playwright() as pw:
     assert page.evaluate('inspection().view.u.water.value>.35')
     assert not errors,errors[:3]
     print('Saved a descent, resumed upstairs with the key, verified wet steps.',flush=True)
+    page.keyboard.press('Escape')
+    page.wait_for_selector('#pause')
+    # The pause screen persists the live run on pagehide. Leave it before seeding the roof.
+    page.click('#quit')
+    page.wait_for_selector('#home')
+    page.evaluate("""() => {
+      localStorage.setItem('astraze.run.1', JSON.stringify({
+        index:5,x:25.6,z:-1.6,yaw:0,pitch:-.05,done:[],turns:[1,3,2],distance:1200,elapsed:680
+      }))
+    }""")
+    resume_at(5)
+    walk_until('w', 'inspection().view.u.dazzle.value>.24')
+    assert page.evaluate('inspection().sound.inside && inspection().view.u.dazzle.value<.4')
+    walk_until('s', 'inspection().p.z>inspection().w.bottom+.1')
+    assert page.evaluate('!inspection().sound.inside && inspection().view.u.dazzle.value===0')
+    page.keyboard.down('Shift')
+    walk_until('w', 'inspection().view.u.dazzle.value>.97')
+    page.keyboard.up('Shift')
+    assert page.evaluate('inspection().mode==="play"')
+    walk_until('w', 'inspection().mode==="end"')
+    assert page.evaluate('inspection().view.u.dazzle.value===1')
+    assert not errors,errors[:3]
+    print('Retreated from the light and walked back in to the white ending.',flush=True)
     browser.close()

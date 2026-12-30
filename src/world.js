@@ -3,7 +3,10 @@ import { S, floors, point, directions, random, roomsFor, route } from './layout.
 export const STEP = 0.16,
   RUN = 0.32,
   N = 16,
-  R = S / 2
+  R = S / 2,
+  HALL = 12.8
+// The same section and sun azimuth drive the ceiling cuts and the mist pass.
+export const slot = { x: 1.55, z: -0.57, halfX: 1.24, halfZ: 0.87, depth: 1.22 }
 const up = [0, 1, 0],
   down = [0, -1, 0]
 const mul = (a, b) => a.map((v) => v * b)
@@ -27,6 +30,7 @@ export function makeWorld(index) {
   // The reflecting baths occupy the low bays, with two tiled risers up to the promenade.
   const pools = new Set('56 55 54 44 34 32 23 14 15 05 51 41 21 42 61'.split(' '))
   for (const r of Object.values(rooms)) r.y = index === 2 && !pools.has(r.id) ? 0.32 : 0
+  const ledges = []
   const start = rooms[f.start]
   const entry = index
     ? { x: start.x, z: start.z + R, height: index === 1 ? 0.48 : index === 2 ? 0.32 : 0 }
@@ -39,15 +43,19 @@ export function makeWorld(index) {
       ? [0.81, 0.93, 1.15]
       : index === 2
         ? [0.56, 0.74, 0.92]
-        : [0, 0, 0]
+        : index === 0
+          ? [0.24, 0.3, 0.295]
+          : [0, 0, 0]
   const sun = roof
     ? [2.85, 2.52, 1.78]
     : garden
       ? [3.05, 2.47, 1.73]
       : index === 2
         ? [2.4, 2.25, 1.68]
-        : [0, 0, 0]
-  const axis = [0.73, 1, -0.38]
+        : index === 0
+          ? [4.85, 4.58, 3.41]
+          : [0, 0, 0]
+  const axis = index === 0 ? [0.54, 1, 0.3] : [0.73, 1, -0.38]
   function face(p, n, m = wall) {
     faces.push({ p, n, m })
   }
@@ -97,7 +105,7 @@ export function makeWorld(index) {
       )
       if (round) {
         const span =
-          Math.round((2 * Math.PI * radius) / (index === 0 ? 0.245 : 0.16)) * (index === 0 ? 0.245 : 0.16)
+          Math.round((2 * Math.PI * radius) / (index === 0 ? 0.2 : 0.16)) * (index === 0 ? 0.2 : 0.16)
         faces.at(-1).wrap = [0, 1, 1, 0].map((j, k) => [((i + j) * span) / sides, k < 2 ? 0 : h])
       }
       if (round)
@@ -115,7 +123,13 @@ export function makeWorld(index) {
       exit = (id === f.end && d === 0) || incoming,
       neighbor = rooms[dest]
     const loc = (s, y, t = -0.14) => [x + dx * (R + t) - dz * s, y, z + dz * (R + t) + dx * s]
-    const line = (left, right, y, h) => face([loc(left, y), loc(right, y), loc(right, h), loc(left, h)], n)
+    const line = (left, right, y, h) => {
+      face([loc(left, y), loc(right, y), loc(right, h), loc(left, h)], n)
+      // The last 14 cm of each return is hidden behind the perpendicular wall.
+      // Avoid filtering light from the sealed cavity into the visible corner.
+      if (!roof && Math.abs(left) === R) faces.at(-1).trimStart = true
+      if (!roof && Math.abs(right) === R) faces.at(-1).trimEnd = true
+    }
     const solid = (left, right) => {
       if (right - left <= 0.001) return
       line(left, right, 0, H)
@@ -154,7 +168,7 @@ export function makeWorld(index) {
         prop('keyWall', 0, 0.146)
         return
       }
-      if (target || (kind === 'arcade' && d === 1)) return
+      if (target || (kind === 'arcade' && !(id === '36' && d === 3))) return
       if (id === f.end) {
         if (!roof && d === 1) prop('story')
         if (!roof && d === 3) prop('up', 0, 0.146)
@@ -177,14 +191,44 @@ export function makeWorld(index) {
           return
         }
       }
-      if (!roof && (tag < 4 || (id === f.start && d === 3 && index > 0))) {
-        if (tag === 1 || tag === 3 || (index === 1 && id === f.start))
-          prop(tag === 1 ? 'eye' : 'scratch', 0, 0.146)
-        else prop(tag === 0 ? 'mural' : 'story')
+      // Only two eyes in the building. Other marks belong to individual places.
+      const sketch = {
+        '0:36:3': 'eye',
+        '0:31:2': 'wake',
+        '0:56:0': 'depth',
+        '0:05:3': 'pipes',
+        '0:22:0': 'maze',
+        '0:63:1': 'scratch',
+        '0:51:1': 'stair',
+        '1:11:0': 'wake',
+        '1:43:2': 'depth',
+        '1:63:1': 'scratch',
+        '1:16:3': 'lanes',
+        '2:12:0': 'pipes',
+        '2:35:0': 'maze',
+        '2:43:0': 'scratch',
+        '2:63:1': 'stair',
+        '3:35:2': 'iris',
+        '3:41:3': 'sun',
+        '3:13:2': 'stair',
+        '3:06:1': 'maze',
+        '4:13:0': 'sun',
+        '4:53:1': 'scratch',
+        '4:02:2': 'stair',
+      }[[index, id, d].join(':')]
+      if (sketch) {
+        prop(
+          sketch === 'eye' || sketch === 'iris' ? 'eye' : 'scratch',
+          ((Number(id) % 4) - 1.5) * 0.76,
+          0.146,
+        )
+        props.at(-1).motif = sketch
         return
       }
-      if (tag === 6 || tag === 9 || (id === '36' && d === 3 && index === 0))
-        prop(tag === 6 ? 'scratch' : 'eye', 1.72, 0.146)
+      if (!roof && (tag < 4 || (id === f.start && d === 3 && index > 0))) {
+        if (tag !== 1 && tag !== 3) prop(tag === 0 ? 'mural' : 'story')
+        return
+      }
       if (roof) {
         if (rng() < 0.24 || r.links.filter(Boolean).length === 1) prop('exitSign', rng() - 0.5)
       } else if (!wet && index === 3) {
@@ -212,7 +256,7 @@ export function makeWorld(index) {
     const a = exit
       ? 1.38
       : arcade
-        ? 1.95
+        ? 2.46
         : wide
           ? 2.74
           : roof
@@ -267,8 +311,41 @@ export function makeWorld(index) {
               ? 2.43
               : 3.14
     if (roof && !exit) shoulder = H
-    solid(-R, -a)
-    solid(a, R)
+    if (arcade) {
+      // Continue the circular reveal below its equator to the submerged sill.
+      // The collision jambs follow the narrowest horizontal chord at the feet.
+      shoulder = 1.91
+      const angle = Math.asin(shoulder / a),
+        foot = a * Math.cos(angle)
+      for (const sign of [-1, 1]) {
+        line(sign * a, sign * R, shoulder, H)
+        const [cx, , cz] = loc((sign * (R + foot)) / 2, 0, 0)
+        block(cx, cz, dx ? 0.28 : R - foot, dx ? R - foot : 0.28)
+        const edge = (j, t = -0.14) => {
+          const s = (angle * j) / 18
+          return loc(sign * a * Math.cos(s), shoulder - a * Math.sin(s), t)
+        }
+        for (let j = 0; j < 18; j++) {
+          const hi = edge(j),
+            lo = edge(j + 1)
+          face([lo, loc(sign * R, lo[1]), loc(sign * R, hi[1]), hi], n)
+          if (d > 1) continue
+          const normal = (i) => {
+            const t = (angle * i) / 18
+            return [-sign * u[0] * Math.cos(t), Math.sin(t), -sign * u[2] * Math.cos(t)]
+          }
+          face([hi, lo, edge(j + 1, 0.14), edge(j, 0.14)], normal(j + 0.5))
+          faces.at(-1).corners = [j, j + 1, j + 1, j].map(normal)
+          faces.at(-1).wrap = [j, j + 1, j + 1, j].map((i, k) => [
+            sign === 1 ? (-a * angle * i) / 18 : a * (Math.PI + (angle * i) / 18),
+            k < 2 ? 0 : 0.28,
+          ])
+        }
+      }
+    } else {
+      solid(-R, -a)
+      solid(a, R)
+    }
     if (arch) {
       const pieces = 56
       const edge = (i) => {
@@ -300,7 +377,7 @@ export function makeWorld(index) {
       if (exit || d <= 1)
         face([loc(-a, shoulder), loc(a, shoulder), loc(a, shoulder, 0.14), loc(-a, shoulder, 0.14)], down)
     }
-    if (exit || d <= 1) {
+    if (!arcade && (exit || d <= 1)) {
       for (const sign of [-1, 1])
         face(
           [loc(a * sign, 0), loc(a * sign, 0, 0.14), loc(a * sign, shoulder, 0.14), loc(a * sign, shoulder)],
@@ -338,6 +415,25 @@ export function makeWorld(index) {
     const hasPlants = garden || index === 3
     r.floor = faces.length
     slab(x, z, r.y, S, S, r.y ? 6 : ground)
+    // Broad submerged steps turn back at both ends. The central lane stays open.
+    if (index === 0 && (id === '35' || id === '36')) {
+      const wallX = x - R + 0.14,
+        edge = wallX + (id === '35' ? 2.12 : 1.71)
+      const length = 2.96,
+        count = id === '35' ? 6 : 5
+      ledges.push({ edge, z, length, count, wallX })
+      for (let step = 0; step < count; step++) {
+        const right = edge - RUN * step,
+          half = length - RUN * step,
+          y = STEP * (step + 1)
+        slab((wallX + right) / 2, z, y, right - wallX, 2 * half, 0)
+        wallStrip([right, z - half], [right, z + half], y - STEP, y, [1, 0, 0], 0)
+        for (const s of [-1, 1]) {
+          const end = z + s * half
+          wallStrip([wallX, end], [right, end], y - STEP, y, [0, 0, s], 0)
+        }
+      }
+    }
     if (entry?.height && id === f.start) {
       // A dry apron occludes the far water plane from below the stair crest.
       const count = Math.round(entry.height / STEP)
@@ -351,7 +447,6 @@ export function makeWorld(index) {
     if (hasPlants) fields.push(r)
     if (kind === 'court') {
       if (index === 4 && Number(id) % 3 !== 1) r.tree = { x: -1.55, z: -1.45, species: 1 }
-      if (roof && Number(id) % 4 === 3) r.tree = { x: 1.55, z: -1.46, species: 0 }
       if (r.tree) block(x + r.tree.x, z + r.tree.z, 0.19, 0.19)
     }
     for (let i = 0; i < 4; i++) portal(r, i)
@@ -364,7 +459,31 @@ export function makeWorld(index) {
     }
     if (roof) continue
     const hole = (index === 2 || garden) && (kind || goal || end || rng() < 0.28)
-    if (hole) {
+    if (kind === 'arcade') {
+      // Side-lit shafts with tiled returns. The cap is a diffuse emitter, with no exterior.
+      const cx = x + slot.x,
+        cz = z + slot.z,
+        a = slot.halfX,
+        b = slot.halfZ
+      const peak = H + slot.depth
+      for (const s of [-1, 1]) {
+        const lx = cx + s * a,
+          lz = cz + s * b
+        slab((x + s * R + lx) / 2, z, H, R - a - s * slot.x, S, wall, down)
+        slab(cx, (z + s * R + lz) / 2, H, a * 2, R - b - s * slot.z, wall, down)
+        wallStrip([lx, cz - b], [lx, cz + b], H, peak, [-s, 0, 0])
+        wallStrip([cx - a, lz], [cx + a, lz], H, peak, [0, 0, -s])
+      }
+      lamp(
+        [cx, peak - 0.01, cz],
+        [a, 0, 0],
+        [0, 0, b],
+        down,
+        [1, 0.97, 0.81],
+        id === '35' ? 26 : id === '36' ? 3.7 : 10,
+        'well',
+      )
+    } else if (hole) {
       const a = kind === 'court' ? 2.55 : kind === 'well' ? 1.5 : 1.97
       r.aperture = a
       for (const sign of [-1, 1]) {
@@ -389,18 +508,8 @@ export function makeWorld(index) {
     const warm = [1, 0.77, 0.49],
       ice = [0.6, 0.84, 1],
       jade = [0.57, 1, 0.87]
-    if (index === 0 && kind === 'arcade' && !r.links[1]) {
-      const tint = id === '35' ? [1, 0.86, 0.54] : [0.71, 1, 0.91]
-      lamp(
-        [x + R - 0.31, 2.81, z],
-        [0, 0, 1.12],
-        [0, 1.99, 0],
-        [-1, 0, 0],
-        tint,
-        id === '35' ? 36 : 20,
-        'window',
-      )
-    } else if (index === 1 && kind === 'lane') {
+    if (kind === 'arcade') continue
+    if (index === 1 && kind === 'lane') {
       for (const off of [-1.6, 1.6]) lamp([x, H - 0.11, z + off], [1, 0, 0], [0, 0, 0.67], down, ice, 16)
     } else if (!hole) {
       const dim = index === 0 && !(kind || goal || end)
@@ -450,10 +559,11 @@ export function makeWorld(index) {
       props.push({ type: 'ring', x: x + 1.24, z: z - 1.35, id })
     }
   }
+  const tail = faces.length
   const [ex, ez] = point(f.end),
     width = 1.38,
     bottom = ez - R,
-    top = bottom - RUN * N
+    top = bottom - (roof ? HALL - 0.94 : RUN * N)
   const base = rooms[f.end].y,
     landing = top - 0.52
   block(ex, bottom, 2 * width, 0.25, true)
@@ -496,16 +606,22 @@ export function makeWorld(index) {
       index === 0 ? 31 : 12,
     )
   } else {
-    // An open threshold to a real garden, with room to walk past both door leaves.
-    for (const sign of [-1, 1]) block(ex + sign * 1.35, bottom - 2, 0.36, 4.2)
-    for (let i = -1; i <= 1; i++)
-      for (let j = 0; j < 2; j++) {
-        const x = ex + i * S,
-          z = bottom - (j + 0.5) * S
-        fields.push({ x, z, id: 'yard' + i + j, floor: faces.length, kind: 'yard' })
-        slab(x, z, 0, S, S, 4)
-      }
-    slab(ex, bottom - 23, -0.025, 80, 40, 4)
+    const end = bottom - HALL,
+      h = 3,
+      mid = (bottom + end) / 2
+    for (const sign of [-1, 1]) {
+      const x = ex + sign * width
+      wallStrip([x, bottom], [x, end], 0, h, [-sign, 0, 0], 0)
+      block(x + sign * 0.07, mid, 0.14, HALL)
+      block(ex + sign * 1.29, bottom - 0.77, 0.3, 1.54)
+    }
+    slab(ex, mid, 0, width * 2, HALL, 6)
+    slab(ex, mid, h, width * 2, HALL, 5, down)
+    wallStrip([ex - width, end], [ex + width, end], 0, h, [0, 0, 1], 0)
+    block(ex, end, width * 2, 0.14)
+    lamp([ex, 1.5, end + 0.04], [1.37, 0, 0], [0, 1.49, 0], [0, 0, 1], [1, 0.965, 0.86], 86, 'end')
+    for (const s of [2.4, 5.6, 8.8])
+      lamp([ex, h - 0.06, bottom - s], [0.62, 0, 0], [0, 0, 0.26], down, [0.94, 1, 0.98], 1.9 + s * 0.34)
   }
   // Paint key marks over the next doorway at junctions with no free wall.
   if (index === 1) {
@@ -546,8 +662,10 @@ export function makeWorld(index) {
     entry,
     landing,
     ramps,
+    ledges,
     rooms,
     faces,
+    tail,
     lights,
     blocks,
     fields,

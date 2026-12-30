@@ -82,6 +82,44 @@ struct RNG{
   unsigned s;
   float next(){s^=s<<13;s^=s>>17;s^=s<<5;return (s>>8)*5.96046448e-8f;}
 };
+// A lat-long radiance probe per room. Trace at eye height after the last bounce,
+// including ceiling emitters that are represented by lights rather than faces.
+// Store sqrt(radiance / 8) so a fluorescent diffuser can exceed display white.
+const int pw=96,ph=48;
+void probes(FILE *out,const vector<V> &rad){
+  vector<unsigned char> map(7*pw*7*ph*3);
+  #pragma omp parallel for schedule(dynamic)
+  for(int cell=0;cell<49;cell++){
+    V eye={6.4f*(cell%7),1.42f,6.4f*(cell/7)};
+    vector<Light> local;
+    for(const Light& lamp:lights){
+      V offset=eye-lamp.c;
+      if(offset.dot(offset)<128.f&&offset.dot(lamp.n)>0) local.push_back(lamp);
+    }
+    for(int y=0;y<ph;y++) for(int x=0;x<pw;x++){
+      V value={};
+      for(int j=0;j<3;j++)for(int i=0;i<3;i++){
+        float a=((x+(i+.5f)/3)/pw-.5f)*6.283185f;
+        float b=((y+(j+.5f)/3)/ph-.5f)*3.141593f;
+        V d={cosf(a)*cosf(b),sinf(b),sinf(a)*cosf(b)};
+        int id=hit(eye,d,65,false);
+        V sample=id<0?sky*1.72f:rad[id];
+        for(const Light& l:local){
+          float den=d.dot(l.n);
+          if(den>=-.001f)continue;
+          float dist=(l.c-eye).dot(l.n)/den;
+          V offset=eye+d*dist-l.c;
+          if(fabsf(offset.dot(l.u))>l.u.dot(l.u)||fabsf(offset.dot(l.v))>l.v.dot(l.v))continue;
+          if(hit(eye,d,dist-.008f,true)<0)sample=l.color*.27f;
+        }
+        value=value+sample*(1.f/9);
+      }
+      int at=((cell/7*ph+y)*7*pw+cell%7*pw+x)*3;
+      for(int k=0;k<3;k++)map[at+k]=(unsigned char)min(255.f,255.f*sqrtf(max(0.f,value[k])*.125f)+.5f);
+    }
+  }
+  fwrite(map.data(),1,map.size(),out);
+}
 int main(int argc,char** argv){
   if(argc!=4)return 1;
   samples=atoi(argv[3]);
@@ -176,5 +214,5 @@ int main(int argc,char** argv){
     for(int c=0;c<3;c++)data[3*f.pix(x,y)+c]=(unsigned char)min(255.f,127.5f*sqrtf(max(0.f,direct[id][c]))+.5f);
   }
   FILE* out=fopen(argv[2],"wb");if(!out)return 3;
-  fwrite(data.data(),1,data.size(),out);fclose(out);
+  fwrite(data.data(),1,data.size(),out);probes(out,rad);fclose(out);
 }

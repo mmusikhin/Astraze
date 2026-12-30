@@ -41,6 +41,7 @@ export function spawn(w, save) {
     sway: 0,
     nod: 0,
     inertia: 0,
+    sprintLens: 0,
     ground: 0,
     open: 0,
     done: w.goals.map(() => false),
@@ -51,6 +52,11 @@ export function spawn(w, save) {
   if (save) Object.assign(p, save)
   p.open = +clear(w, p)
   if (save) {
+    // Saves from the old open garden can land beyond the walls of the new passage.
+    if (w.index === 5 && p.z < w.bottom) {
+      p.x = clamp(p.x, w.ex - 0.86, w.ex + 0.86)
+      p.z = Math.max(p.z, w.top + 0.3)
+    }
     // A previous release may have placed the save inside a new locker or ladder.
     const here = w.rooms['' + Math.round(p.x / S) + Math.round(p.z / S)]
     if (here && w.blocks.some((b) => !b.gate && Math.abs(p.x - b.x) <= b.w && Math.abs(p.z - b.z) <= b.l)) {
@@ -73,6 +79,11 @@ export function floorAt(w, p) {
   if (w.entry?.height && Math.abs(p.x - w.entry.x) < 3.2) {
     const t = w.entry.z - p.z
     if (t < 1.6) return clamp(w.entry.height + ((0.62 - t) * STEP) / RUN, 0, w.entry.height)
+  }
+  for (const s of w.ledges) {
+    if (p.x < s.wallX) continue
+    const inside = Math.min(s.edge - p.x, s.length - Math.abs(p.z - s.z))
+    if (inside > -RUN / 2) return STEP * clamp(inside / RUN + 0.5, 0, s.count)
   }
   if (w.index !== 2) return 0
   for (const s of w.ramps) {
@@ -148,6 +159,11 @@ export function underfoot(w, p, level) {
   if (w.index > 3 || (w.index === 3 && growth(p.x, p.z) > 0.66)) return 'grass'
   return 'stone'
 }
+export function exitLight(w, p) {
+  if (w.index !== 5 || Math.abs(w.ex - p.x) > 1.4) return 0
+  const t = clamp((w.bottom - p.z - 1.4) / (w.bottom - w.top - 1.64), 0, 1)
+  return t * t * (3 - 2 * t)
+}
 export function tick(w, p, keys, dt, motion, step) {
   const strafe = Number(keys.has('KeyD')) - Number(keys.has('KeyA'))
   const forward = Number(keys.has('KeyW')) - Number(keys.has('KeyS'))
@@ -176,27 +192,31 @@ export function tick(w, p, keys, dt, motion, step) {
   const last = p.step
   const pace = travel / dt,
     side = ((p.x - a) * cs - (p.z - b) * sn) / dt
-  const stairs = p.z < w.bottom && w.index !== 5
+  const stairs = (p.z < w.bottom && w.index !== 5) || (w.index === 0 && p.ground > 0.06)
   p.step += travel / (stairs ? 0.635 : 0.79 + 0.15 * clamp((pace - 1.8) * 0.83, 0, 1) - depth * 0.12)
   if (Math.floor(last) !== Math.floor(p.step)) step?.(underfoot(w, p, level))
   p.ground = approach(p.ground, floorAt(w, p), stairs ? 15 : 19, dt)
   // Two support phases per stride. The head settles shortly after each heel strike.
   const phi = p.step * Math.PI,
     contact = phi * 2 - 0.48
-  const lift = -0.017 * Math.cos(contact) - 0.0038 * Math.cos(2 * contact) + 0.0018 * Math.sin(phi)
-  p.bob = approach(p.bob, Math.min(1.33, pace / 1.82) * (1 - depth * 0.55), pace > 0.15 ? 10 : 14, dt)
+  const rush = clamp((pace / (1 - 0.32 * depth) - 1.9) / 1.18, 0, 1)
+  p.sprintLens = approach(p.sprintLens, rush * motion, rush > p.sprintLens ? 4.1 : 7.8, dt)
+  const lift = -0.023 * Math.cos(contact) - 0.0044 * Math.cos(2 * contact) + 0.0025 * Math.sin(phi)
+  p.bob = approach(p.bob, Math.min(1.46, pace / 1.74) * (1 - depth * 0.35), pace > 0.15 ? 11 : 14, dt)
   const longitudinal = -((p.x - a) * sn + (p.z - b) * cs) / dt
   p.inertia = approach(p.inertia, longitudinal, 6.6, dt)
   p.nod = approach(
     p.nod,
-    ((longitudinal - p.inertia) * -0.006 + Math.sin(contact) * 0.0024 * p.bob) * motion,
+    ((longitudinal - p.inertia) * -0.0063 +
+      (Math.sin(contact) * 0.0047 - Math.cos(contact * 2) * 0.0007) * p.bob) *
+      motion,
     13,
     dt,
   )
-  p.sway = approach(p.sway, (Math.sin(phi - 0.38) * 0.022 * p.bob + 0.006 * side) * motion, 17, dt)
+  p.sway = approach(p.sway, (Math.sin(phi - 0.38) * 0.029 * p.bob + 0.006 * side) * motion, 17, dt)
   p.y = 1.59 + p.ground + motion * (p.bob * lift + 0.0027 * Math.sin(p.elapsed * 1.76) * (1 - 0.7 * p.bob))
-  p.roll = approach(p.roll, motion * (-0.0046 * side + 0.0041 * Math.sin(phi - 0.55) * p.bob), 10, dt)
+  p.roll = approach(p.roll, motion * (-0.0046 * side + 0.0065 * Math.sin(phi - 0.55) * p.bob), 10, dt)
   if (clear(w, p)) p.open = Math.min(1, p.open + dt * 0.88)
   if (w.entry && Math.abs(p.x - w.entry.x) < 1.4 && p.z > w.entry.z) return 'back'
-  if (Math.abs(p.x - w.ex) < 1.4 && p.z < (w.index === 5 ? w.bottom - 3.1 : w.landing)) return 'exit'
+  if (Math.abs(p.x - w.ex) < 1.4 && p.z < (w.index === 5 ? w.top : w.landing)) return 'exit'
 }

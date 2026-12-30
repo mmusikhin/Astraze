@@ -1,5 +1,32 @@
 import { S, directions } from './layout.js'
 
+// Each batch retains its immutable index ranges. Rebuild only the short list
+// of indices for visible rooms when the set changes. No per-room draw calls.
+export function roomIndex(ranges, original) {
+  const active = new original.constructor(original)
+  let previous
+  function select(visible) {
+    if (previous && visible.size === previous.size) {
+      let same = true
+      for (const id of visible)
+        if (!previous.has(id)) {
+          same = false
+          break
+        }
+      if (same) return null
+    }
+    previous = new Set(visible)
+    let count = 0
+    for (const { id, start, end } of ranges) {
+      if (id && !visible.has(id)) continue
+      active.set(original.subarray(start, end), count)
+      count += end - start
+    }
+    return count
+  }
+  return { active, select }
+}
+
 // Clip the horizontal viewing interval at each opening. This is intentionally
 // conservative. A reflection uses the same horizontal rays as the main camera.
 export function visibleRooms(w, eye) {

@@ -89,16 +89,17 @@ export class Acoustics {
     if (!this.ctx) return
     const now = this.ctx.currentTime,
       i = this.level
+    const enclosed = i === 5 && this.inside
     const amounts = {
       pool: [0.61, 0.46, 0.23, 0.012, 0, 0],
-      garden: [0, 0, 0, 0, 0, 0.12],
+      garden: [0, 0, 0, 0, 0, enclosed ? 0 : 0.12],
       sun: [0.11, 0.13, 0.16, 0.15, 0.157, 0.21],
     }
     this.master.gain.setTargetAtTime(this.volume, now, 0.04)
-    this.send.gain.setTargetAtTime([0.68, 0.56, 0.29, 0.23, 0.28, 0.05][i], now, 0.41)
+    this.send.gain.setTargetAtTime([0.68, 0.56, 0.29, 0.23, 0.28, enclosed ? 0.32 : 0.05][i], now, 0.41)
     for (const [name, { filter, node, bus }] of Object.entries(this.tracks)) {
       filter.frequency.setTargetAtTime(
-        name === 'sun' ? [490, 865, 1630, 2300, 7600, 15000][i] : 14500,
+        name === 'sun' ? [490, 865, 1630, 2300, 7600, enclosed ? 2800 : 15000][i] : 14500,
         now,
         0.8,
       )
