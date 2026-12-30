@@ -1,7 +1,7 @@
 import * as T from 'three'
 
-// One shader shared by static batches, moving parts, brass and painted steel.
-// Finish stores floor UV and material type (paint, steel, brass, milled brass).
+// One shader shared by static batches, moving parts, bronze and painted steel.
+// Finish stores floor UV and material type (paint, steel, bronze).
 export function hardware(u) {
   const mat = new T.MeshPhongMaterial({ vertexColors: true, shininess: 47, specular: 0x303337 })
   mat.onBeforeCompile = (shader) => {
@@ -11,7 +11,7 @@ export function hardware(u) {
       `
       attribute vec3 finish;
       uniform sampler2D baked;
-      varying vec3 fixture,irr,localSurface;
+      varying vec3 fixture,irr;
       varying float alloy;
     ` +
       shader.vertexShader.replace(
@@ -20,7 +20,6 @@ export function hardware(u) {
       #include <begin_vertex>
       fixture=(modelMatrix*vec4(position,1.)).xyz;
       alloy=finish.z;
-      localSurface=position;
       vec3 l=texture2D(baked,finish.xy).rgb;
       irr=l*l*4.;
     `,
@@ -31,7 +30,7 @@ export function hardware(u) {
       uniform float ceiling;
       uniform float water,level;
       uniform vec3 fault[8];
-      varying vec3 fixture,irr,localSurface;
+      varying vec3 fixture,irr;
       varying float alloy;
     ` +
       shader.fragmentShader.replace(
@@ -69,20 +68,17 @@ export function hardware(u) {
       float lum=dot(incoming,vec3(.27,.59,.14));
       vec3 reflection=.012+mix(vec3(lum),incoming,.67)*(.62+.52*fres);
       if(level<2.5&&R.y<0.)reflection*=vec3(.62,.95,1.);
+      // Outside a room probe the staircase has its own overhead fixtures.
+      // Bound the broad reflection so steel rails keep a readable shaded side.
+      if(fixture.z< -3.2) {
+        reflection=reflection/(1.+reflection*2.7)+vec3(.11)*pow(abs(R.y),4.);
+        radiance=min(radiance,vec3(.64,.68,.69));
+      }
       vec3 tint=mix(vec3(.86,.95,1.),vec3(1.,.592,.164),gold);
       vec3 painted=outgoingLight*(.72+.28*scale);
       painted+=reflection*vec3(.07,.08,.08)*(.37+fres);
       vec3 conductor=tint*(.027+reflection*(.58+.4*scale)+.33*fres+.07*max(0.,R.y));
       conductor+=outgoingLight*(.18+gold*.22);
-      if(alloy>2.5) {
-        // Milling marks travel with the brass blank as it bobs, even under a bright panel.
-        vec2 uv=localSurface.xz*vec2(1.7,13.);
-        vec3 grooves=texture2D(grain,uv).rgb;
-        float burnish=smoothstep(.19,.85,grooves.r+.22*grooves.g);
-        float glint=pow(max(0.,dot(R,normalize(vec3(.32,1.,-.53)))),65.);
-        conductor*=vec3(.53,.43,.32)*(.64+.6*burnish);
-        conductor+=tint*glint*.65;
-      }
       outgoingLight=mix(painted,conductor,metal);
       outgoingLight=mix(outgoingLight,vec3(.20,.096,.043),patina*.73);
       outgoingLight*=radiance*scale*(.78+.22*smoothstep(0.,.26,fixture.y));

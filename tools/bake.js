@@ -52,7 +52,7 @@ for (const index of indices.length ? indices : floors.map((_, i) => i)) {
           : q.m === 0
             ? [0.58, 0.65, 0.63]
             : [0.68, 0.64, 0.56]
-    data.push(...q.p.flat(), ...q.n, ...reflectance, q.x, q.y, q.w, q.h)
+    data.push(...q.p.flat(), ...q.n, ...reflectance, q.x, q.y, q.w, q.h, ...(q.openings ?? [-1, -1, -1, -1]))
   }
   for (const l of lights) data.push(...l.c, ...l.u, ...l.v, ...l.n, ...l.color)
   const input = work + '/patch' + index + '.bin',

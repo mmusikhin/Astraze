@@ -5,7 +5,7 @@ import { directions, point, S } from '../src/layout.js'
 import { spawn, slide, tick, exitLight, floorAt, underfoot, checkpoint } from '../src/play.js'
 import { drift, floatBody } from '../src/buoyancy.js'
 
-test('The cistern is tiled up to its light wells and has no view outside', () => {
+test('The cistern is tiled up to its light wells and has no street windows', () => {
   const w = makeWorld(0)
   assert.ok(w.faces.every((q) => q.m === 0 || q.m === 1))
   assert.equal(w.lights.filter((l) => l.kind === 'well').length, 3)
@@ -86,12 +86,52 @@ test('The third floor has wet and dry routes with gradual matching risers', () =
   const changing = makeWorld(3)
   assert.deepEqual(
     new Set(Object.values(changing.rooms).map((room) => underfoot(changing, room, 0))),
-    new Set(['stone', 'grass']),
+    new Set(['grass']),
   )
 })
+test('Turf is continuous and the changing room ceilings match the plaster walls', () => {
+  for (const index of [3, 4, 5]) {
+    const w = makeWorld(index)
+    assert.equal(w.fields.length, Object.keys(w.rooms).length)
+    for (const field of w.fields) assert.equal(w.faces[field.floor].m, 4)
+    if (index === 3)
+      for (const q of w.faces.slice(0, w.join)) {
+        if (q.n[1] === -1) assert.equal(q.m, 2)
+      }
+  }
+})
+
+test('Each lowered pool ceiling meets its adjacent walls and covers the opening', () => {
+  for (const index of [0, 1]) {
+    const w = makeWorld(index),
+      rooms = Object.values(w.rooms)
+    for (const [i, r] of rooms.entries()) {
+      if (!['well', 'atrium'].includes(r.kind)) continue
+      const limit = w.f.height - 0.7
+      for (const q of w.faces.slice(r.floor, rooms[i + 1]?.floor ?? w.join)) {
+        if (q.corners && q.n[1] < -0.1) assert.ok(q.p.every((v) => v[1] <= limit - 0.1299))
+        if (q.n[1] !== 0) continue
+        for (const [x, y, z] of q.p) {
+          const d = Math.max(Math.abs(x - r.x), Math.abs(z - r.z))
+          if (Math.abs(d - S * 0.5 + 0.14) < 1e-6) assert.ok(y <= limit + 0.00001)
+        }
+      }
+    }
+  }
+})
+
+test('The cistern return line is a single connected run', () => {
+  const w = makeWorld(0),
+    runs = w.props.filter((s) => s.type === 'pipe')
+  assert.equal(runs.length, 1)
+  const { cells, points } = runs[0]
+  assert.deepEqual(points, cells.map(point))
+  for (let i = 1; i < cells.length; i++) assert.ok(w.rooms[cells[i - 1]].links.includes(cells[i]))
+})
+
 test('A direct swim ring impact remains bounded across refresh rates', () => {
   const w = makeWorld(1)
-  const g = w.goals[0]
+  const g = w.props.find((s) => s.type === 'ring' && s.id === '16')
   const ends = []
   for (const fps of [20, 60, 144]) {
     const b = floatBody(g.x, g.z, 0.4),
@@ -128,6 +168,11 @@ test('The final passage is enclosed, can be retraced and ends deep inside the li
     p = spawn(w)
   assert.ok(w.fields.every((q) => !q.tree && q.z >= 0))
   assert.ok(w.bottom - w.top > 10)
+  assert.ok(w.faces.slice(w.tail).every((q) => q.m === 2))
+  assert.deepEqual(
+    w.lights.map((l) => l.kind),
+    ['end'],
+  )
   const old = spawn(w, { x: w.ex + 4, z: w.bottom - 4.9 })
   assert.ok(Math.abs(old.x - w.ex) < 1 && exitLight(w, old) > 0)
   assert.ok(w.faces.some((q) => q.n[1] === -1 && q.p.every((v) => v[2] <= w.bottom + 1e-6)))

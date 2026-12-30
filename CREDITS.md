@@ -1,6 +1,6 @@
 # ASTRAZE credits
 
-The architecture, floor layouts, props, writing, illustrations and shaders were made for ASTRAZE. The sound recordings and original score were generated with Sound. The game uses [Three.js](public/three-license.txt).
+The architecture, floor layouts, props, wall drawings, geometric flower petals, illustrations and shaders were made for ASTRAZE. The sound recordings and original score were generated with Sound. The game uses [Three.js](public/three-license.txt).
 
 ## Photographic materials
 
@@ -24,6 +24,6 @@ The diffuse atlases and room reflection probes in `public/light/` were traced fr
 - [WebGL best practices](https://developer.mozilla.org/en-US/docs/Web/API/WebGL_API/WebGL_best_practices) informed the use of merged draws and reduced-resolution buffers.
 
 - [Thomas Ricouard's Afterlight walkthrough](https://x.com/Dimillian/status/2131676819099361417/video/1) and [technical write-up](https://developers.openai.com/showcase/afterlight) informed the relationship between light, material colour, roughness and reflections.
-- [AstralPool ladder catalogue](https://www.fluidra.rs/pdfs/AstralPool_2020_EN.pdf#page=44), [NIBCO valve catalogue](https://assets.goblueteam.com/267/ITEM/DOC/NIBCO_NHDY0XE_Catalog.pdf#page=47), [Penco locker catalogue](https://www.pencoproducts.com/media/1094/lockercatalog_web.pdf#page=18) and [Ilco brass key blank](https://www.uhs-hardware.com/products/y1-br-yale-key-blank-ilco) informed the proportions of the fittings.
+- [AstralPool ladder catalogue](https://www.fluidra.rs/pdfs/AstralPool_2020_EN.pdf#page=44) and [Penco locker catalogue](https://www.pencoproducts.com/media/1094/lockercatalog_web.pdf#page=18) informed the proportions of the fittings.
 
 No reference-game code, art or recordings are bundled.

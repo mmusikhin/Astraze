@@ -10,17 +10,38 @@ const inks = [
   ['#f5d6d3', '#e88096', '#d25873', '#8e334a', '#381d43'],
 ]
 
+// One atlas and one draw per bank for all the enamel number plates.
+export function numberPlates(banks) {
+  const c = document.createElement('canvas')
+  c.width = 128 * 7
+  c.height = 48 * banks.length
+  const q = c.getContext('2d', { willReadFrequently: true })
+  q.fillStyle = '#eee4c6'
+  q.fillRect(0, 0, c.width, c.height)
+  q.font = 'bold 30px Arial'
+  q.fillStyle = q.strokeStyle = '#292f34'
+  q.textAlign = 'center'
+  q.textBaseline = 'middle'
+  banks.forEach((_, row) => {
+    for (let i = 0; i < 7; i++) {
+      q.strokeRect(i * 128 + 4.5, row * 48 + 3.5, 119, 41)
+      q.fillText(String(row * 7 + i + 1).padStart(3, '0'), i * 128 + 64, row * 48 + 25)
+    }
+  })
+  const texture = new T.CanvasTexture(c)
+  texture.colorSpace = T.SRGBColorSpace
+  return texture
+}
+
 // Printed graphics, numbered wall tiles and original linocut landscapes.
 export function decal(label, style) {
   const c = document.createElement('canvas'),
     q = c.getContext('2d', { willReadFrequently: true })
   const art = style === 'art' || style === 'landscape',
     mural = style === 'mural'
-  const small = style === 'ivory' && /^\d+$/.test(label)
-  c.width = art || mural ? 768 : small ? 128 : 512
-  c.height = art ? 768 : mural ? 480 : small ? 48 : 192
-  if (small) q.scale(0.25, 0.25)
-  const { width: w, height: h } = small ? { width: 512, height: 192 } : c
+  c.width = art || mural ? 768 : 512
+  c.height = art ? 768 : mural ? 480 : 192
+  const { width: w, height: h } = c
   const rand = random(2333 + Number(label || 0) || 872)
   const rect = (x, y, a, b, color) => {
     q.fillStyle = color
@@ -47,12 +68,12 @@ export function decal(label, style) {
   if (art) {
     const id = Number(label),
       palette = inks[id % 4],
-      puzzle = style === 'landscape'
+      panorama = style === 'landscape'
     rect(0, 0, w, h, '#eee8dc')
     frame('#d3c8b7', 4, 24)
     q.save()
     q.beginPath()
-    if (puzzle) q.rect(77, 72, 614, 597)
+    if (panorama) q.rect(77, 72, 614, 597)
     else {
       const n = [3, 4, 6, 8, 4, 3][id % 6]
       const tilt = id === 4 ? 0 : n === 4 ? 0.125 : 0
@@ -67,7 +88,7 @@ export function decal(label, style) {
     sky.addColorStop(1, palette[0])
     rect(0, 0, 768, 768, sky)
     const sunX = [234, 397, 517][id % 3]
-    if (puzzle) {
+    if (panorama) {
       disc(sunX, 213, 74, '#fff5ce')
       for (let j = 0; j < 21; j++)
         rect(rand() * 788 - 80, 80 + rand() * 218, 30 + rand() * 142, rand() * 3, '#fff2')
@@ -97,7 +118,7 @@ export function decal(label, style) {
       q.lineTo(768, 768)
       q.fillStyle = palette[j + 1]
       q.fill()
-      if (j === 1 && puzzle) {
+      if (j === 1 && panorama) {
         rect(0, 443, 768, 325, palette[1])
         for (let l = 0; l < 450; l++) {
           const x = rand() * 768,
@@ -113,7 +134,7 @@ export function decal(label, style) {
       }
     }
     q.restore()
-    if (puzzle) {
+    if (panorama) {
       word(
         ['I    /    FIRST LIGHT', 'II    /    HIGH SUN', 'III    /    AFTERGLOW'][id],
         384,
@@ -163,7 +184,7 @@ export function decal(label, style) {
   if (!stock) {
     stock = document.createElement('canvas')
     stock.width = stock.height = 128
-    const paper = stock.getContext('2d')
+    const paper = stock.getContext('2d', { willReadFrequently: true })
     const data = paper.createImageData(128, 128)
     const p = data.data,
       dots = random(41624)

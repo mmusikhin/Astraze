@@ -3,10 +3,8 @@ import { N, STEP, RUN } from './world.js'
 const clamp = (v, l, h) => Math.max(l, Math.min(v, h))
 const approach = (a, b, k, dt) => a + (b - a) * (1 - Math.exp(-dt * k))
 export const radius = 0.27
-export const verbs = ['Turn valve', 'Take brass key', 'Start pump', 'Flip breaker', 'Turn frame']
-export function waterline(w, p) {
-  if (w.index === 0) return w.f.water - 0.087 * (Number(p.done[0]) + Number(p.done[1]))
-  return w.index === 2 ? w.f.water * (1 - p.done.filter(Boolean).length / 3) : w.f.water
+export function waterline(w) {
+  return w.f.water
 }
 // Use this transform for both portal rays and the player's feet.
 export function cross(from, to, p) {
@@ -21,9 +19,6 @@ export function cross(from, to, p) {
     y: p.y + dy,
     ground: p.ground + dy,
   }
-}
-export function clear(w, p) {
-  return p.done.length === w.goals.length && p.done.every(Boolean)
 }
 export function spawn(w, save) {
   const [x, z] = point(w.f.start)
@@ -43,15 +38,13 @@ export function spawn(w, save) {
     inertia: 0,
     sprintLens: 0,
     ground: 0,
-    open: 0,
-    done: w.goals.map(() => false),
-    turns: [1, 3, 2],
     distance: 0,
     elapsed: 0,
   }
-  if (save) Object.assign(p, save)
-  p.open = +clear(w, p)
   if (save) {
+    // Migrate old checkpoints without carrying over puzzle or gate state.
+    for (const k of ['x', 'z', 'yaw', 'pitch', 'distance', 'elapsed'])
+      if (Number.isFinite(save[k])) p[k] = save[k]
     // Saves from the old open garden can land beyond the walls of the new passage.
     if (w.index === 5 && p.z < w.bottom) {
       p.x = clamp(p.x, w.ex - 0.86, w.ex + 0.86)
@@ -59,7 +52,7 @@ export function spawn(w, save) {
     }
     // A previous release may have placed the save inside a new locker or ladder.
     const here = w.rooms['' + Math.round(p.x / S) + Math.round(p.z / S)]
-    if (here && w.blocks.some((b) => !b.gate && Math.abs(p.x - b.x) <= b.w && Math.abs(p.z - b.z) <= b.l)) {
+    if (here && w.blocks.some((b) => Math.abs(p.x - b.x) <= b.w && Math.abs(p.z - b.z) <= b.l)) {
       p.x = here.x
       p.z = here.z
     }
@@ -70,8 +63,8 @@ export function spawn(w, save) {
   return p
 }
 export function checkpoint(w, p) {
-  const { x, z, yaw, pitch, done, turns, elapsed, distance } = p
-  return { index: w.index, x, z, yaw, pitch, done, turns, elapsed, distance }
+  const { x, z, yaw, pitch, elapsed, distance } = p
+  return { index: w.index, x, z, yaw, pitch, elapsed, distance }
 }
 export function floorAt(w, p) {
   if (w.index !== 5 && Math.abs(w.ex - p.x) < 1.4 && p.z < w.bottom)
@@ -94,44 +87,10 @@ export function floorAt(w, p) {
   }
   return w.rooms['' + Math.round(p.x / S) + Math.round(p.z / S)]?.y || 0
 }
-export function target(w, p) {
-  const vx = -Math.sin(p.yaw),
-    vz = -Math.cos(p.yaw)
-  for (const g of w.goals) {
-    if (Math.round(p.x / S) !== Math.round(g.x / S) || Math.round(p.z / S) !== Math.round(g.z / S)) continue
-    const dx = g.x - p.x,
-      dz = g.z - p.z,
-      dist = Math.hypot(dx, dz)
-    if (dist > 2.48 || p.done[g.i] || (vx * dx + vz * dz < 0.5 * dist && dist > 0.65)) continue
-    return { i: g.i, text: verbs[w.index] + (w.index === 2 ? ' 0' + (g.i + 1) : '') }
-  }
-  return null
-}
-export function act(w, p, i) {
-  if (i < 0 || i >= p.done.length || p.done[i]) return ''
-  if (w.index === 4 && ++p.turns[i] % 4) return 'Put the sky above the hills.'
-  p.done[i] = true
-  if (clear(w, p))
-    return [
-      'Both valves shut. Find the northeast stairs.',
-      'Key taken. Return to the northwest stairwell.',
-      'Water low. The north stair gate is released.',
-      'Power restored. The northeast stairs are open.',
-      'The northwest stairwell is open.',
-    ][w.index]
-  return [
-    'The flow slows. One valve remains.',
-    '',
-    'Draining the baths. Pumps running ' + p.done.filter(Boolean).length + ' / 3.',
-    'One breaker remains.',
-    p.done.filter(Boolean).length + ' of 3 landscapes upright.',
-  ][w.index]
-}
 export function slide(w, p, dx, dz, extent = radius) {
   p.x += dx
   p.z += dz
   for (const b of w.blocks) {
-    if (b.gate && p.open > 0.76) continue
     const x = p.x - b.x,
       z = p.z - b.z
     if (Math.abs(x) > b.w + extent || Math.abs(z) > b.l + extent) continue
@@ -143,7 +102,7 @@ export function slide(w, p, dx, dz, extent = radius) {
     p.z += c * (extent / len - 1)
   }
 }
-// The same world-space growth function drives tile exposure, stems and foot sounds.
+// World-space variation stays independent of the room grid.
 export function growth(x, z) {
   return (
     Math.sin(x * 0.88 + Math.sin(z * 1.11) * 1.32) +
@@ -156,7 +115,7 @@ export function underfoot(w, p, level) {
   if (p.z < w.bottom && w.index === 5) return 'stone'
   if (level > floorAt(w, p) + 0.018) return 'pool'
   if (p.z < w.bottom) return 'stone'
-  if (w.index > 3 || (w.index === 3 && growth(p.x, p.z) > 0.66)) return 'grass'
+  if (w.index >= 3) return 'grass'
   return 'stone'
 }
 export function exitLight(w, p) {
@@ -175,7 +134,7 @@ export function tick(w, p, keys, dt, motion, step) {
     1.47,
   )
   const sprint = keys.has('ShiftLeft') || keys.has('ShiftRight')
-  const level = waterline(w, p)
+  const level = waterline(w)
   const depth = Math.max(0, level - p.ground)
   const speed = ((sprint ? 3.08 : 1.89) * (1 - 0.32 * depth)) / Math.max(1, Math.hypot(strafe, forward))
   const sn = Math.sin(p.yaw),
@@ -216,7 +175,6 @@ export function tick(w, p, keys, dt, motion, step) {
   p.sway = approach(p.sway, (Math.sin(phi - 0.38) * 0.029 * p.bob + 0.006 * side) * motion, 17, dt)
   p.y = 1.59 + p.ground + motion * (p.bob * lift + 0.0027 * Math.sin(p.elapsed * 1.76) * (1 - 0.7 * p.bob))
   p.roll = approach(p.roll, motion * (-0.0046 * side + 0.0065 * Math.sin(phi - 0.55) * p.bob), 10, dt)
-  if (clear(w, p)) p.open = Math.min(1, p.open + dt * 0.88)
   if (w.entry && Math.abs(p.x - w.entry.x) < 1.4 && p.z > w.entry.z) return 'back'
   if (Math.abs(p.x - w.ex) < 1.4 && p.z < (w.index === 5 ? w.top : w.landing)) return 'exit'
 }

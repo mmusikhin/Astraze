@@ -2,11 +2,10 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { floors, roomsFor, route, point } from '../src/layout.js'
 import { makeWorld, pack } from '../src/world.js'
-import { spawn, act, clear, target, tick, checkpoint, slide } from '../src/play.js'
+import { spawn, tick, checkpoint, slide } from '../src/play.js'
 import { readFileSync } from 'node:fs'
 
-const move = new Set(['KeyW']),
-  idle = new Set()
+const move = new Set(['KeyW'])
 function walk(w, p, x, z, finish = false) {
   for (let i = 0; i < 620; i++) {
     const dx = x - p.x,
@@ -22,7 +21,7 @@ function walk(w, p, x, z, finish = false) {
   return false
 }
 for (const [index, f] of floors.entries()) {
-  test(f.name + ' supports every corridor and its full solution', () => {
+  test(f.name + ' allows every corridor and a walk to the exit from a fresh start', () => {
     const w = makeWorld(index),
       r = roomsFor(f),
       p = spawn(w)
@@ -47,34 +46,21 @@ for (const [index, f] of floors.entries()) {
     guard.x = w.ex
     guard.z = w.bottom + 1
     for (let i = 0; i < 220; i++) slide(w, guard, 0, -0.013)
-    assert.equal(guard.z > w.bottom, index < 5)
-    let room = f.start
-    function go(id) {
-      for (const cell of route(r, room, id)) walk(w, p, ...point(cell))
-      room = id
+    assert.ok(guard.z < w.bottom)
+    assert.ok(!w.blocks.some((b) => b.gate))
+    const path = route(r, f.start, f.end)
+    const signs = w.props.filter((s) => s.type === 'arrow')
+    assert.equal(signs.length, [2, 2, 1, 1, 0, 0][index])
+    for (const sign of signs) {
+      const at = path.indexOf(sign.id)
+      assert.ok(at >= 0, 'direction sign on the route')
+      assert.equal(sign.next, path[at + 1])
+      const side = (sign.d + (sign.right ? 1 : 3)) % 4
+      assert.equal(r[sign.id].links[side], sign.next)
     }
-    if (index === 2) {
-      const alternate = spawn(w)
-      act(w, alternate, 1)
-      assert.deepEqual(alternate.done, [false, true, false])
-    }
-    for (const goal of w.goals) {
-      go(goal.id)
-      assert.ok(!clear(w, p))
-      const [x, z] = point(goal.id)
-      walk(w, p, x + (goal.x - x) * 0.44, z + (goal.z - z) * 0.44)
-      p.yaw = Math.atan2(p.x - goal.x, p.z - goal.z)
-      for (let j = 0; j < 4 && !p.done[goal.i]; j++) {
-        assert.equal(target(w, p)?.i, goal.i)
-        act(w, p, goal.i)
-      }
-      assert.equal(target(w, p), null)
-      assert.ok(p.done[goal.i])
-      assert.deepEqual(spawn(w, JSON.parse(JSON.stringify(checkpoint(w, p)))).done, p.done)
-      for (let j = 0; j < 75; j++) tick(w, p, idle, 1 / 60, 1)
-    }
-    assert.ok(clear(w, p))
-    go(f.end)
+    const save = checkpoint(w, p)
+    assert.ok(!('done' in save || 'turns' in save))
+    for (const id of path) walk(w, p, ...point(id))
     assert.ok(walk(w, p, w.ex, w.top - 1, true))
     console.log(
       f.name,
@@ -84,11 +70,9 @@ for (const [index, f] of floors.entries()) {
     )
   })
 }
-test('Walls block diagonal movement and unsupported use is ignored', () => {
+test('Walls block diagonal movement', () => {
   const w = makeWorld(0),
     p = spawn(w)
-  assert.equal(target(w, p), null)
-  assert.equal(act(w, p, -1), '')
   for (let i = 0; i < 2000; i++) tick(w, p, new Set(['KeyS', 'KeyA', 'ShiftLeft']), 1 / 60, 1)
   assert.ok(p.z < 41.6 && p.x > 16)
   assert.equal(p.roll !== 0, true)

@@ -2,7 +2,7 @@ import { View } from './render.js'
 import { Acoustics } from './audio.js'
 import { makeWorld } from './world.js'
 import { floors, point, route, S } from './layout.js'
-import { act, checkpoint, clear, cross, exitLight, spawn, target, tick } from './play.js'
+import { checkpoint, cross, exitLight, spawn, tick } from './play.js'
 
 const el = (id) => document.getElementById(id)
 const canvas = el('world'),
@@ -32,13 +32,12 @@ const prefs = {
   ...read(configKey),
 }
 let save = read(savedKey)
-if (!floors[save?.index] || save.done?.length !== floors[save.index]?.goals.length) save = null
+if (!floors[save?.index] || !Number.isFinite(save.x) || !Number.isFinite(save.z)) save = null
 let w,
   p,
   view,
   nextFloor,
   previousFloor,
-  historyByFloor = {},
   mode = 'home',
   returnTo = 'home',
   loading = true,
@@ -51,8 +50,7 @@ let lastTime = 0,
   noticeTime = 0,
   controlTime = 0,
   saveAt = 0
-let nextCue = 0,
-  helpTime = 0,
+let helpTime = 0,
   qualityTime = 0,
   frames = 0,
   slowFrames = 0
@@ -64,8 +62,7 @@ function error(e) {
 }
 function remember() {
   if (!w || !p || loading || !['play', 'pause'].includes(mode)) return
-  historyByFloor[w.index] = { done: p.done.slice(), turns: p.turns.slice() }
-  save = { ...checkpoint(w, p), floors: historyByFloor }
+  save = checkpoint(w, p)
   write(savedKey, save)
 }
 function setMode(to) {
@@ -83,8 +80,7 @@ function setMode(to) {
   }
   if (to === 'pause') {
     el('guide').textContent = 'Show hint'
-    el('objective').textContent =
-      w.f.name + '  /  ' + (w.index !== 5 && clear(w, p) ? 'Find the open stairs.' : w.f.task)
+    el('objective').textContent = w.f.name + '  /  Find the exit.'
   }
   el('headphones').hidden = to !== 'home'
   sound.paused = !playing
@@ -149,10 +145,6 @@ function notify(text, seconds = 4) {
 function chapter() {
   chapterTime = 4.5
   el('chapter').textContent = w.f.name
-  notify(
-    w.index !== 5 && clear(w, p) ? 'Stair gate open. Press H for directions.' : w.f.task,
-    w.index === 1 ? 10 : 7,
-  )
   controlTime = w.index === 0 ? 10 : 0
 }
 function pause() {
@@ -223,20 +215,18 @@ async function load(index, snapshot = null) {
   retire(nextFloor)
   retire(previousFloor)
   nextFloor = previousFloor = null
-  historyByFloor = snapshot?.floors || {}
   const world = makeWorld(index)
   await view.load(world)
   w = world
   p = spawn(w, snapshot)
   worldTime = 0
-  nextCue = 2
   saveAt = 0
   helpTime = 0
   sound.inside = false
   sound.level = index
   sound.mix()
   // Keep the loading fade up when resuming directly on a threshold.
-  if (snapshot && w.index < 5 && p.z < w.bottom + 0.4 && clear(w, p)) {
+  if (snapshot && w.index < 5 && p.z < w.bottom + 0.4) {
     stageFloor()
     await nextFloor.promise
   } else if (snapshot && w.entry && w.entry.z - p.z < 1.6) {
@@ -260,7 +250,7 @@ async function start(fresh = false) {
   const resume = fresh ? null : save
   setMode('play')
   capture()
-  if (resume && (resume.index !== 0 || resume.floors?.[1])) {
+  if (resume && (resume.index !== 0 || resume.z < w.bottom + 0.4)) {
     el('fade').style.opacity = 1
     await load(resume.index, resume)
     el('fade').style.opacity = 0
@@ -273,7 +263,6 @@ async function start(fresh = false) {
   if (w.entry) stageFloor(true)
   chapter()
   remember()
-  if (resume && clear(w, p) && w.index !== 5) notify('Find the open stairs.')
 }
 function resume() {
   sound.start()
@@ -281,7 +270,7 @@ function resume() {
   capture()
   lastTime = 0
 }
-// Only adjacent floors own live graphics resources. All visited puzzles persist.
+// Only adjacent floors own live graphics resources.
 function retire(n) {
   if (n) n.promise.then(() => n.view.dispose())
 }
@@ -295,9 +284,7 @@ function stageFloor(back = false) {
   const index = w.index + (back ? -1 : 1)
   if (!floors[index] || (back ? previousFloor : nextFloor)) return
   const world = makeWorld(index)
-  const progress =
-    historyByFloor[index] || (back ? { done: world.goals.map(() => true), turns: [4, 4, 4] } : null)
-  const staged = { w: world, p: spawn(world, progress), view: new View(canvas, view.renderer), ready: false }
+  const staged = { w: world, p: spawn(world), view: new View(canvas, view.renderer), ready: false }
   if (back) previousFloor = staged
   else nextFloor = staged
   staged.view.scale = view.scale * 0.72
@@ -314,7 +301,6 @@ function stageFloor(back = false) {
 async function climb(back = false) {
   if (mode !== 'play') return
   chapterTime = noticeTime = controlTime = helpTime = 0
-  el('prompt').textContent = ''
   if (!back && w.index === 5) {
     // Show the last fully exposed frame before the white end card.
     view.draw(p, worldTime, 0, false)
@@ -367,28 +353,15 @@ async function climb(back = false) {
   old.view.resize(true)
   sound.level = w.index
   sound.mix()
-  nextCue = worldTime + 2
   chapter()
   remember()
   renderScene()
 }
-function interact() {
-  const item = target(w, p)
-  if (!item) return
-  const text = act(w, p, item.i)
-  sound.action(w.index, item.i, p.done[item.i], clear(w, p))
-  helpTime = 0
-  notify(text)
-  remember()
-}
 function hint() {
   const id = '' + Math.round(p.x / S) + Math.round(p.z / S)
   if (!w.rooms[id]) return w.index === 5 && p.z < w.bottom ? 'Follow the light.' : 'Climb the stairs.'
-  const targets = w.goals.filter((a) => !p.done[a.i])
-  const aim = targets[0]?.id || w.f.end
-  const path = route(w.rooms, id, aim)
-  const [x, z] =
-    path.length === 1 ? (targets.length ? [targets[0].x, targets[0].z] : [w.ex, w.bottom]) : point(path[1])
+  const path = route(w.rooms, id, w.f.end)
+  const [x, z] = path.length === 1 ? [w.ex, w.bottom] : point(path[1])
   const angle = Math.atan2(x - p.x, p.z - z) + p.yaw
   const n = ((Math.round((angle * 4) / Math.PI) % 8) + 8) % 8
   const direction = [
@@ -401,15 +374,7 @@ function hint() {
     'To your left',
     'Ahead to your left',
   ][n]
-  return (
-    direction +
-    '  /  ' +
-    (targets.length
-      ? ['Valve', 'Brass key', 'Drain pump', 'Breaker', 'Landscape'][w.index]
-      : w.index === 5
-        ? 'Exit'
-        : 'Stairs')
-  )
+  return direction + '  /  ' + (w.index === 5 ? 'Exit' : 'Stairs')
 }
 document.addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.altKey || e.metaKey) return
@@ -423,7 +388,6 @@ document.addEventListener('keydown', (e) => {
   if (e.code === 'Tab') e.preventDefault()
   keys.add(e.code)
   if (e.repeat) return
-  if (e.code === 'KeyE') interact()
   if (e.code === 'KeyH') helpTime = helpTime > 0 ? 0 : 6
 })
 document.addEventListener('keyup', (e) => keys.delete(e.code))
@@ -433,7 +397,7 @@ el('restart').onclick = () => start(true).catch(error)
 el('cancel').onclick = () => setMode('home')
 el('resume').onclick = resume
 el('guide').onclick = () => {
-  el('objective').textContent = w.f.hint + ' Press H while walking for a direction.'
+  el('objective').textContent = hint() + ' Press H while walking for a direction.'
   el('guide').textContent = 'Hint shown'
 }
 el('quit').onclick = el('again').onclick = () => home().catch(error)
@@ -499,7 +463,7 @@ function frame(now) {
   if (
     w.index < 5 &&
     !nextFloor &&
-    ((chapterTime < 2.8 && (!previousFloor || previousFloor.ready)) || clear(w, p))
+    ((chapterTime < 2.8 && (!previousFloor || previousFloor.ready)) || p.z < w.bottom + 6)
   )
     stageFloor()
   adapt(elapsed)
@@ -523,35 +487,14 @@ function frame(now) {
     remember()
     saveAt = clock + 4
   }
-  if (worldTime > nextCue) {
-    nextCue = worldTime + 3.4
-    for (const g of w.goals) {
-      if (!p.done[g.i] && Math.hypot(p.x - g.x, p.z - g.z) < 9) {
-        sound.cue(p, g)
-        break
-      }
-    }
-  }
   controlTime -= dt
   chapterTime -= dt
   noticeTime -= dt
   helpTime -= dt
   if (helpTime > 0) notify(hint(), 0.08)
-  else if (w.index === 1 && !p.done[0] && noticeTime <= 0) {
-    const g = w.goals[0]
-    const d = Math.hypot(g.x - p.x, g.z - p.z)
-    if (d < 5.6 && !target(w, p))
-      notify('The key is clipped to the red life ring. Move closer and face it.', 0.2)
-    else if (d > 5.6 && Math.floor(worldTime) % 60 === 37)
-      notify('Find the red life ring. Press H for directions.', 5)
-  }
   el('controls').classList.toggle('show', controlTime > 0)
   el('chapter').classList.toggle('show', chapterTime > 0)
   el('notice').classList.toggle('show', noticeTime > 0)
-  const focused = target(w, p)
-  const prompt =
-    focused && w.index === 1 && p.pitch > -0.37 ? 'Take brass key on the ring below' : focused?.text || ''
-  if (el('prompt').textContent !== prompt) el('prompt').textContent = prompt
   view.draw(p, worldTime, dt, false, adjacent())
 }
 async function init() {

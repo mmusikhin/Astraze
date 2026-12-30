@@ -2,26 +2,27 @@
 
 ![The flooded arcade in ASTRAZE](docs/title.jpg)
 
-A first-person escape game for desktop browsers. Wade through a submerged building, listen for clues and find a way up through six floors. Near the roof, wildflowers grow where the water used to be.
+A first-person escape game for desktop browsers. Wade through a submerged building, follow the occasional hand-painted arrow and find a way up through six floors. Near the roof, wildflowers grow where the water used to be.
 
 [Open the hosted game](https://astraze.tiledpearl256.chatgpt.site/) · Owner access on ChatGPT Sites
 
 ## Play
 
-Use a WebGL 2 browser with hardware acceleration, a keyboard and a mouse. Select **Begin** to capture the pointer and start audio. Headphones help locate nearby objects.
+Use a WebGL 2 browser with hardware acceleration, a keyboard and a mouse. Select **Begin** to capture the pointer and start audio. Headphones help you hear the change in acoustics from room to room.
 
 | Control | Action |
 | --- | --- |
 | W A S D | Walk |
 | Mouse or arrows | Look around |
 | Shift | Run |
-| E | Interact with a nearby object |
 | H | Briefly show the next direction |
 | Esc | Pause and release the pointer |
 
 High is the default quality. Auto shows its current tier and resolution scale in Settings. Walking and sprinting have different camera motion. Set Camera motion to zero to disable sway, bob and the small field-of-view change when running.
 
-There is no timer. The walking route takes roughly 11½ minutes with the solutions known. Exploration time varies. The game saves locally at interactions, during play and on pause. Continue restores your position. You can walk back downstairs at any time before the exit. Gates remain unlocked and completed actions persist across floors. A new game replaces that browser's saved run. Finishing clears the run and preserves preferences.
+The only goal is to find the exit. Every staircase is open in both directions. Take as many detours as you like. The direct walk takes about eight minutes if you already know the way. A first visit may take longer.
+
+The game saves your position in this browser while you walk and when you pause. Continue restores your position, including on a staircase. A new game replaces that browser's saved run. Finishing clears the run and preserves preferences.
 
 ![The Cistern](docs/cistern.jpg)
 
@@ -49,25 +50,25 @@ Serve the contents of `dist/` over HTTP. Assets are relative to the game and can
 ## Rendering and sound
 
 - Three.js renders the architecture in metres. A custom offline ray tracer calculates area lighting, skylight shadows and diffuse bounces. Each floor uses one diffuse atlas and one compact set of room reflections. The cistern is tiled up to the ceiling. Three recessed light wells cast shafts across the submerged steps. Glazed edges and brushed metal react to the viewing direction. Both sides of each stair landing have a live view. A shared coordinate transform preserves the camera, stride and speed when walking in either direction. Some fluorescent fixtures switch off and restart on their own schedules.
-- A reflected camera and the main depth buffer drive the water. Light refracted through a simulated wave field makes moving patterns on the floor and walls. Footsteps push water sideways, leaving spray and a broken wake. Closing the valves lowers the waterline. Floating rings drift under contact. Look for red key marks in Lane Eight. In the Drainage Hall, each active pump lowers the water in the low bays.
-- Instanced blades, flower heads and branching trees use [photographic maps](CREDITS.md) and share the floor lighting. Vegetation keeps fixed roots and height. The renderer follows sightlines through openings to skip occluded rooms in both the main view and its reflection. It updates the index buffers only when the visible set changes. The footprint of the changing room vegetation also determines whether you hear grass or tile. Auto quality adjusts resolution according to recent frame intervals. Performance mode sets a fixed lower internal resolution.
-- The original ambient score, pool and garden soundscapes, and footstep recordings were made with Sound. Web Audio handles loop crossfades, filtering, room reverb, positional cues and mechanical effects. Separate recordings cover wading, grass and dry tile. Sound starts after a user gesture.
+- A reflected camera and the main depth buffer drive the water. Light refracted through a simulated wave field makes moving patterns on the floor and walls. Footsteps push water sideways, leaving spray and a broken wake. Floating rings drift under contact. The water stays at a fixed depth on each floor. In the Drainage Hall, two shallow steps separate the flooded bays from the dry deck.
+- Instanced blades, flower heads and branching trees use [photographic maps](CREDITS.md) and share the floor lighting. Vegetation keeps fixed roots and height. The renderer follows sightlines through openings to skip occluded rooms in both the main view and its reflection. It updates the index buffers only when the visible set changes. Grass covers the changing rooms, the gallery and the roof. The lower meadow has short grass and small pale flowers. Spires of purple flowers and taller stems give way to poppies in the sun. Auto quality adjusts resolution according to recent frame intervals. Performance mode sets a fixed lower internal resolution.
+- The original ambient score, pool and garden soundscapes, and footstep recordings were made with Sound. Web Audio handles loop crossfades, filtering, room reverb and footsteps. Separate recordings cover wading, grass and dry tile. Sound starts after a user gesture.
 
 ![The Solar Gallery](docs/gallery.jpg)
 
 <details>
-<summary>Lane Eight puzzle detail</summary>
+<summary>The Changing Rooms</summary>
 
-![The brass key secured to a floating life ring](docs/key.jpg)
+![A grassy corridor with a handwritten exit arrow](docs/meadow.jpg)
 
 </details>
 
 <details>
 <summary>The last passage (ending spoiler)</summary>
 
-![The doors at the edge of the meadow open into a tiled corridor](docs/passage.jpg)
+![A bare concrete passage at the edge of the meadow](docs/passage.jpg)
 
-Walk toward the lights. The exposure follows your position. Until the last few steps you can turn back and explore again.
+Walk toward the light. The exposure follows your position. Until the last few steps you can turn back and explore again.
 
 </details>
 
@@ -82,7 +83,7 @@ npm run bake -- 1 4
 
 The second command rebuilds only the second and fifth floors. Run `node tools/caustics.js` separately to regenerate the water texture. Baking requires MSVC with the C++ desktop workload on Windows or g++ with OpenMP on Linux. Building or playing the checked-in game does not require C++.
 
-The Node tests check directed passages, matching doorway widths, collision boundaries, progression, stair routes, saved actions and atlas dimensions. The optional browser run uses Python with Playwright and its Chromium installation. With Vite running on port 5173, run `python tests/journey.py` from the project root. It accelerates the game clock and drives the real movement and interaction handlers. It crosses each staircase in both directions. It is unsuitable for performance measurement. Run `python tests/revisit.py` to check a legacy save, lights with the camera still, saving after a descent, resuming on the stairs and backing away from the final light.
+The Node tests check directed passages, matching doorway widths, collision boundaries, direction signs, stair routes, legacy saves, wall joints and atlas dimensions. The optional browser run uses Python with Playwright and its Chromium installation. With Vite running on port 5173, run `python tests/journey.py` from the project root. It accelerates the game clock and drives the real movement and camera handlers. It crosses each staircase in both directions. It is unsuitable for performance measurement. Run `python tests/revisit.py` to check a legacy save, lights with the camera still, saving after a descent, resuming on the stairs and backing away from the final light.
 
 Run `python tests/frame_times.py` for a short High preset sample of the six starts at 1366 x 768. It prints frame interval percentiles in milliseconds, draw calls and submitted triangles. Compare runs at the same refresh rate. These are browser animation timings and include neither cold startup nor a full traversal.
 

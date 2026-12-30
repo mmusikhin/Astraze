@@ -1,5 +1,5 @@
 // Coordinates name rooms. Adjacent pairs along a line open a passage between them.
-// North is -Z. All floors have a stairwell or door facing north on the outer edge.
+// North is -Z. The stairs and the final passage face north on the outer edge.
 export const S = 6.4
 export const floors = [
   {
@@ -9,10 +9,7 @@ export const floors = [
     start: '36',
     end: '50',
     paths:
-      '36-33-13-11-31-30-10-11 13-15-05-04-14 25-26-16-15 33-53-51-31 50-60-63-53 53-55-45-44-34 55-65-66-46 22-32-33 41-42 02-03-13',
-    goals: ['05', '60'],
-    task: 'Close both red valves.',
-    hint: 'Follow the copper pipes. The stairwell is in the northeast.',
+      '36-33-13-11-31-30-10-11 13-15-05-04-14 25-26-16-15 33-43 53-51-31 50-60-63-53 53-55-45-44 55-65-66-46 22-32 22-21 41-42 02-03-13',
     special: {
       36: 'arcade',
       35: 'arcade',
@@ -33,10 +30,7 @@ export const floors = [
     start: '16',
     end: '10',
     paths:
-      '16-13-33-35-55-56-66-63-53-51-31-30-60-61 13-11-01-00-10 11-21-22-32-31 05-15-25-24-34 53-43-42 04-02-12 44-45-46-36 12-22 52-62 50-51',
-    goals: ['66'],
-    task: 'Follow the key marks to the red life ring. Take the brass key with E.',
-    hint: 'Look for a red ring in the southeast. The locked stairs are in the northwest.',
+      '16-13-33-35-55-56-66-63-53-51-31-30-60-61 11-01-00-10 11-21-22-32-31 05-15 25-24-34 53-43-42 04-02-12 44-45-46-36 12-22 52-62 50-51',
     special: {
       16: 'lane',
       15: 'lane',
@@ -58,10 +52,7 @@ export const floors = [
     start: '56',
     end: '30',
     paths:
-      '56-54-34-32-52-51-61-60-40-41-21-23-03-01-11-10-30 34-14-16-36-35 15-05-04-14 24-23 54-64-66 64-63-53-43 50-51 26-25 31-32 12-13',
-    goals: ['01', '16', '60'],
-    task: 'Start all three pumps to drain the baths and release the stair gate.',
-    hint: 'Start the pumps in the northwest, southwest and northeast. The stairs are north.',
+      '56-54-34-32-52-51-61-60-40-41-21-23-03-01-11-10-30 34-14-16-36-35 15-05-04-14 54-64-66 64-63-53-43 50-51 26-25 12-13',
     special: {
       56: 'atrium',
       54: 'atrium',
@@ -81,10 +72,7 @@ export const floors = [
     start: '06',
     end: '60',
     paths:
-      '06-04-24-21-01-03-13-12 21-31-30-50-52-62-64-44-46-26-24 53-33-35-15-16 51-61-60 12-22 40-41 64-66-56 34-44 55-54 33-32-42',
-    goals: ['02', '66'],
-    task: 'Restore power to the stairwell at both breaker boxes.',
-    hint: 'Look for amber pilot lights in the west changing room and the southeast annex. Stairs are in the northeast.',
+      '06-04-24-21-01-03-13-12 01-00-30-31 30-50-52-62-64-44-46-26-24 53-33-35-15-16 51-61-60 12-22 40-41 64-66-56 34-44 55-54 33-32-42',
     special: {
       '06': 'lobby',
       '04': 'lobby',
@@ -102,10 +90,7 @@ export const floors = [
     start: '36',
     end: '00',
     paths:
-      '36-33-13-15-05-06-26-24-44-45-65-62-42-40-20-22-02-00 11-12 42-32-33 01-11 40-60-61-51 54-52 35-45 56-55 04-03-13 30-31',
-    goals: ['06', '60', '03'],
-    task: 'Turn the three gold frames until the landscapes are upright.',
-    hint: 'Find the gold frames in the southwest, northeast and west. Climb the stairs in the northwest.',
+      '36-33-13-15-05-06-26-24-34 33-43-44-45-65-62-42-40-20-22-02-00 11-12 42-32 01-11 40-60-61-51 54-52 56-55 04-03-13 30-31',
     special: {
       36: 'court',
       34: 'court',
@@ -124,10 +109,7 @@ export const floors = [
     start: '06',
     end: '40',
     paths:
-      '06-04-24-22-02-00-30-31-51-55-35-33-43-42 14-16-36-35 55-65-66-46 05-15 62-60-40 23-33 52-62 13-03-02 44-45 11-10 63-64-54 21-22 26-25',
-    goals: [],
-    task: 'Find the door beyond the flowers.',
-    hint: 'Ignore the red signs. Approach the last door from the northeast.',
+      '06-04-24-22-02-00-30-31-51-55-35-33-43-42 14-16-36 55-65-66-46 05-15 62-60-40 23-33 52-62 13-03-02 44-45 11-10 63-64-54 21-22 26-25',
     special: {
       '06': 'court',
       24: 'court',

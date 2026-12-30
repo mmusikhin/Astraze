@@ -40,17 +40,12 @@ with sync_playwright() as pw:
       for(let room of route(w.rooms,current,id))await walk(...point(room))
       key('ShiftLeft',false)
     }
-    if(kind==='aim'){
-      let g=w.goals[id], [x,z]=point(g.id)
-      await walk(x+(g.x-x)*.42,z+(g.z-z)*.42)
-      turn(g.x,g.z)
-    }
     if(kind==='stairs')await walk(w.ex,w.index===5?w.bottom-.78:w.top+1.23)
     if(kind==='return')await walk(w.entry.x,w.entry.z+.82)
     if(kind==='approach')await walk(w.entry.x,w.entry.z-2.1)
     if(kind==='out')await walk(w.ex,w.top-1)
     for(let i=0;i<5;i++)await frame()
-    return [w.index,p.distance,p.elapsed,inspection().mode,p.done]
+    return [w.index,p.distance,p.elapsed,inspection().mode]
   }
  }""")
  def cmd(k,s=None):
@@ -58,8 +53,8 @@ with sync_playwright() as pw:
  try:
   for i in range(6):
    page.wait_for_function('i=>inspection().w.index===i&&inspection().mode==="play"',arg=i)
-   goals,end=page.evaluate('()=>[inspection().w.f.goals,inspection().w.f.end]')
-   print('floor',i,goals,'locked',page.evaluate('inspection().locked'),flush=True)
+   end=page.evaluate('inspection().w.f.end')
+   print('floor',i,end,'locked',page.evaluate('inspection().locked'),flush=True)
    if i>0:
     page.screenshot(path='.work/start'+str(i)+'.png')
     cmd('approach')
@@ -68,20 +63,13 @@ with sync_playwright() as pw:
     page.screenshot(path='.work/reverse'+str(i)+'.png')
     cmd('return')
     page.wait_for_function('i=>inspection().w.index===i-1',arg=i)
-    assert page.evaluate('inspection().p.done.every(Boolean) && inspection().p.open>.99')
+    assert page.evaluate('inspection().view.u.water.value===inspection().w.f.water')
     cmd('stairs')
     cmd('out')
     page.wait_for_function('i=>inspection().w.index===i',arg=i)
     print('round trip ok',i,flush=True)
-   for j,cell in enumerate(goals):
-    cmd('go',cell);cmd('aim',j)
-    if j==0:page.screenshot(path='.work/action'+str(i)+'.png')
-    for loop in range(4):
-     if page.evaluate('(i)=>inspection().p.done[i]',j):break
-     assert page.locator('#prompt').text_content()
-     page.keyboard.press('e')
-     page.wait_for_timeout(120)
-    assert page.evaluate('(i)=>inspection().p.done[i]',j)
+   assert page.locator('#prompt').count()==0
+   assert 'Interact' not in page.locator('#controls').text_content()
    print(cmd('go',end),flush=True)
    page.evaluate('()=>document.dispatchEvent(new MouseEvent("mousemove",{movementX:Math.round(inspection().p.yaw/.0021)}))')
    page.wait_for_timeout(135)

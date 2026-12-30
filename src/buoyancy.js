@@ -2,7 +2,7 @@ import { slide } from './play.js'
 import { S } from './layout.js'
 
 export function floatBody(x, z, phase) {
-  return { x, z, anchorX: x, anchorZ: z, dx: 0, dz: 0, turn: phase, spin: 0, lean: 0, phase, open: 1 }
+  return { x, z, anchorX: x, anchorZ: z, dx: 0, dz: 0, turn: phase, spin: 0, lean: 0, phase }
 }
 
 // Water drag, a weak restoring current and a soft displacement ahead of the swimmer.

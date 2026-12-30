@@ -231,7 +231,7 @@ export function architecture(world, uniforms) {
       vec3 base=vec3(.78,.76,.69);
       float ao=1.,spec=0.;
       if(material<1.5 || material>4.5){
-        float tile=material<.5?(level<.5?.20:tunnel?.15:.16):material<1.5?(level<.5?.20:.213333):material<5.5?.6:.40;
+        float tile=material<.5?(level<.5?.20:.16):material<1.5?(level<.5?.20:.213333):material<5.5?.6:.40;
         vec2 coord=st/tile;
         vec2 edge=ceramic(coord);
         float tileNoise=texture2D(grain,(floor(coord)+.5)/256.,-8.).a-.5;
@@ -240,7 +240,6 @@ export function architecture(world, uniforms) {
         else if(material<5.5)base=vec3(.65,.62,.54);
         else base=level>1.5&&level<2.5?vec3(.68,.66,.54):vec3(.57,.48,.36);
         if(material>.5&&material<1.5&&level>.5&&level<1.5&&abs(mod(p.x+3.2,6.4)-3.2)<.18)base*=vec3(.12,.22,.33);
-        if(tunnel)base=material<.5?vec3(.76,.802,.746):material<5.5?vec3(.62,.65,.59):vec3(.425,.44,.416);
         float dirt=mix(.23,.61,macro.r);
         vec3 ceramicScan=texture2D(tilesMap,coord*.125).rgb;
         base*=clamp(.65+ceramicScan.r*1.11+ceramicScan.g*.45,.45,1.18);
@@ -250,8 +249,6 @@ export function architecture(world, uniforms) {
           if(level<.5){
             // A single course of glazed bottle green just touches the water.
             if(line<sea && abs(p.x-19.2)>3.2)base*=vec3(.21,.49,.485);
-          }else if(tunnel){
-            if(line==7.||line<1.)base*=vec3(.22,.38,.35);
           }else if(line==sea||line==sea-3.)base*=level<1.5?vec3(.18,.44,.68):vec3(.35,.47,.29);
           float run=exp(-abs(p.y-water)*1.44);
           float streaks=noise(st*vec2(2.4,.155)+micro.gb*.015)*smoothstep(.15,.55,macro.r+.27*micro.r);
@@ -260,17 +257,6 @@ export function architecture(world, uniforms) {
           base*=1.-.095*streaks*(.24+run);
         }
         base*=mix(dirt,1.,edge.x)*(1.+tileNoise*.135+(micro.r-.5)*.09+edge.y*.095+.045*(grainV-.5));
-        if(level>2.5 && level<3.5 && material>5.5 && p.y<.02){
-          float x=p.x,z=p.z;
-          float growth=sin(x*.88+sin(z*1.11)*1.32)+.82*cos(.82*z-.52*x)
-            +.47*sin(z*1.8+x*1.69)+.19*sin(4.5*x-3.85*z);
-          float damp=growth+.43*(micro.r-.5)+.19*(grainV-.5)+(.5-edge.x)*.18;
-          float jointDistance=.5-max(abs(fract(coord.x)-.5),abs(fract(coord.y)-.5));
-          float root=smoothstep(-1.32,.42,damp)*(1.-smoothstep(.0,.11+.2*micro.r,jointDistance));
-          base*=1.-.33*root-.39*smoothstep(-.05,.73,damp);
-          vec3 moss=texture2D(groundMap,p.xz*.4).rgb;
-          base=mix(base,moss*moss*vec3(.55,.65,.36),smoothstep(.18,.84,damp+.29*root));
-        }
         if(material<.5){
           float wet=exp(-abs(p.y-water)*3.);
           base*=1.-wet*(.12+macro.r*.18);
@@ -298,7 +284,6 @@ export function architecture(world, uniforms) {
           float spot=max(0.,dot(rv,normalize(delta)));
           float local=1.-smoothstep(2.96,3.35,max(abs(p.x-cell.x*6.4),abs(p.z-cell.y*6.4)));
           spec=(.014+.29*fres+local*(.44*gloss+pow(spot,42.)*8.*max(0.,lamp.w)/(5.+dot(delta,delta))))*edge.x;
-          if(tunnel)spec=.05*fres*edge.x;
         }
         if(material>4.5&&material<5.5)base*=.94+.12*grainV;
       }else if(material<3.5){
@@ -319,15 +304,18 @@ export function architecture(world, uniforms) {
         float wear=smoothstep(.57,.87,macro.r+micro.r*.16+grainV*.03);
         base*=uneven*(1.-wear*.19)*(.56+chip.r*.82);
         base*=1.-(.31+.36*(1.-smoothstep(.1,2.2,p.y)))*flake;
-        if(level>4.5&&abs(n.y)<.2){
-          vec2 coords=vec2(st.x/.85+mod(floor(st.y/.425),2.)*.5,st.y/.425);
-          base*=.91+.09*ceramic(coords).x;
+        if(level>4.5){
+          // Chalky cast concrete continues through the last bend and the passage.
+          float pits=smoothstep(.78,.97,micro.a*.42+.58*grainV);
+          base*=1.-.24*pits;
+          base*=.98+.045*noise(st*vec2(.55,.16));
         }
         if(level<3.5&&p.y<.122)base=vec3(.135,.076,.044);
         ao=.72+.28*smoothstep(0.,.72+macro.r,p.y);
       }else{
         vec3 sod=texture2D(groundMap,p.xz*.38).rgb;
-        base=sod*sod*vec3(.27,.53,.17)*(.48+macro.r);
+        vec3 meadow=mix(vec3(.26,.41,.13),vec3(.47,.48,.22),smoothstep(.31,.77,macro.r+.13*micro.g));
+        base=sod*sod*meadow*(.71+.55*micro.r);
       }
       if(water>.01 && p.y<water+2.6 && !(level>1.5 && p.y>.285)){
         // Sunlight crosses the moving surface once on the way down and the bounced
@@ -344,7 +332,7 @@ export function architecture(world, uniforms) {
         else l+=vec3(.016,.052,.045)*fall*filaments*(.38+energy);
       }
       vec3 ambient=level<.5?vec3(.007,.013,.017):level<2.5?vec3(.023,.037,.045):vec3(.057,.056,.059);
-      if(level>3.5 && abs(n.y)<.1){
+      if(level>3.5 && !tunnel && abs(n.y)<.1){
         float damp=(1.-smoothstep(.01,.5+macro.r*.65,p.y))*(.12+.55*micro.r+.25*grainV);
         base=mix(base,vec3(.09,.095,.025),damp*.67);
       }
@@ -361,7 +349,7 @@ export function architecture(world, uniforms) {
         float rim=1.-smoothstep(0.,.19,min(p.y,3.-p.y));
         color*=1.-.22*rim*step(.5,1.-abs(n.y));
         color+=vec3(1.,.992,.935)*(veil*(.28+2.3*pool)+.049*pool);
-        if(material>5.5) {
+        if(n.y>.9) {
           float glint=1.-smoothstep(.0,.73,abs(p.x-25.6)+.082*(micro.g-.5));
           color+=vec3(.49,.54,.48)*glint*pool;
         }
@@ -373,8 +361,9 @@ export function architecture(world, uniforms) {
   const ranges = rooms.map((r, i) => ({
     id: r.id,
     start: r.floor * 6,
-    end: (rooms[i + 1]?.floor ?? world.tail) * 6,
+    end: (rooms[i + 1]?.floor ?? world.join) * 6,
   }))
+  if (world.join < world.tail) ranges.push({ id: null, start: world.join * 6, end: world.tail * 6 })
   ranges.push({ id: world.f.end, start: world.tail * 6, end: idx.length })
   const mesh = new T.Mesh(geo, mat)
   mesh.userData.select = clipBatch(geo, ranges)
@@ -393,14 +382,29 @@ export function skyDome(uniforms) {
         sharedGLSL +
         `
     varying vec3 world;
+    uniform vec4 passage;
     void main(){
       vec3 dir=normalize(world);
+      // The stair preview is composited later. Do not feed exterior sky
+      // into bloom or edge filtering through the open end of a landing.
+      if(dir.z*passage.w<0.){
+        float t=(passage.z-cameraPosition.z)/dir.z;
+        vec2 loc=cameraPosition.xy+t*dir.xy-passage.xy;
+        if(t>=0. && abs(loc.x)<1.405 && loc.y>-.025 && loc.y<2.965) {
+          gl_FragColor=vec4(mist,1.);
+          return;
+        }
+      }
       float h=max(.01,dir.y);
       vec2 s=dir.xz/(h+.16)*.22;
       float f=noise(s)+.35*noise(s*2.7)+.15*noise(s*6.8)+.065*noise(s*16.);
       vec3 col=mix(vec3(1.86,1.97,2.4),vec3(.28,.65,1.45),sqrt(h));
       col=mix(col,vec3(3.35,3.15,3.05),smoothstep(.74,1.05,f));
       col+=vec3(9.,7.,4.)*pow(max(0.,dot(dir,normalize(vec3(.73,1.,-.38)))),32.);
+      if(level<.5){
+        col=mix(vec3(1.03,1.59,2.13),vec3(3.12,3.35,3.31),smoothstep(.54,.94,f));
+        col+=vec3(8.,7.6,6.1)*pow(max(0.,dot(dir,normalize(vec3(.54,1.,.30)))),46.);
+      }
       gl_FragColor=vec4(col,1.);
     }`,
     }),

@@ -26,8 +26,7 @@ with sync_playwright() as pw:
               const {floors,point}=await import('/src/layout.js')
               const f=floors[index], [x,z]=point(f.start)
               localStorage.setItem('astraze.run.1', JSON.stringify({
-                index,x,z:z+1.6,yaw:0,pitch:-.054,done:f.goals.map(()=>false),
-                turns:[1,3,2],distance:0,elapsed:0
+                index,x,z:z+1.6,yaw:0,pitch:-.054,distance:0,elapsed:0
               }))
             }""", level)
             page.reload()

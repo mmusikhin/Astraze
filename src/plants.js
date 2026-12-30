@@ -37,7 +37,7 @@ function meshData() {
   return { v, strip, geo, indices }
 }
 
-function tuft(rng, flora) {
+function tuft(rng, flora, level) {
   const { v, strip, geo, indices } = meshData()
   for (let i = 0; i < (flora ? 2 : 6); i++) {
     const t = i * 2.3999,
@@ -82,6 +82,72 @@ function tuft(rng, flora) {
       strip(b)
     }
     const c = new V(0.062, 0.389, 0)
+    if (flora === 2) {
+      // The broad lower leaves overlap the grass, with a folded central vein.
+      for (let j = 0; j < 5; j++) {
+        const a = (tau * j) / 5,
+          d = new V(Math.cos(a), 0.28 + rng() * 0.39, Math.sin(a)),
+          r = new V(-d.z, 0.22, d.x)
+        const base = new V(0, 0.01, 0),
+          tip = base.clone().addScaledVector(d, 0.14)
+        tip.y *= 0.62
+        const first = v(base, [0.02, 0.056, 0.013])
+        v(tip, [0.134, 0.221, 0.042])
+        const mid = base.clone().addScaledVector(d, 0.078)
+        for (const s of [-1, 1]) {
+          const leaf = mid.clone().addScaledVector(r, s * 0.028)
+          leaf.y -= 0.016
+          const k = v(leaf, [0.056, 0.168, 0.026])
+          indices.push(first, k, first + 1)
+        }
+      }
+      if (level === 5) {
+        // Four irregular, cupped petals around the dark heart of a poppy.
+        const center = v(c, [0.038, 0.017, 0.007])
+        for (let j = 0; j < 4; j++) {
+          const a = (j * tau) / 4,
+            outer = 0.053 + 0.012 * rng()
+          for (let k = 0; k <= 4; k++) {
+            const t = a + (k - 2) * 0.465
+            const d = new V(Math.cos(t), 0, Math.sin(t))
+            const edge = c.clone().addScaledVector(d, outer - 0.004 * (k - 2) ** 2)
+            edge.y += 0.028 + 0.007 * rng() + 0.016 * Math.sin(t + 0.3)
+            const throat = c.clone().addScaledVector(d, 0.012)
+            const foot = v(throat, [0.083, 0.022, 0.006])
+            v(edge, [1.32, 0.93, 0.64], 0, 0, -1)
+            if (k) {
+              indices.push(center, foot - 2, foot)
+              strip(foot - 2)
+            }
+          }
+        }
+      } else {
+        // Loose whorls, narrower at the tip. Use the same stem as the scanned flowers.
+        for (let j = 0; j < 6; j++) {
+          const a = j * 2.39
+          const h = 0.39 + 0.019 * j,
+            r = 0.033 - j * 0.0032
+          const p = new V(0.062 + (h - 0.39) * 0.28, h, 0)
+          if (j < 5) {
+            const b = v(p.clone().add(new V(-0.002, 0, 0)), [0.079, 0.14, 0.026])
+            v(p.clone().add(new V(0.002, 0, 0)), [0.102, 0.22, 0.036])
+            v(p.clone().add(new V(0.0053, 0.019, 0)), [0.079, 0.14, 0.026])
+            indices.push(b, b + 1, b + 2)
+          }
+          for (const s of [-1, 1]) {
+            const d = new V(s * Math.cos(a), 0.36, s * Math.sin(a)),
+              rgt = new V(-d.z, 0, d.x)
+            const tip = p.clone().addScaledVector(d, r)
+            const root = v(p, [0.22, 0.19, 0.26], 0, 0, -1)
+            v(tip.clone().addScaledVector(rgt, 0.011), [1.15, 0.85, 1.08], 0, 0, -1)
+            v(tip.clone().addScaledVector(rgt, -0.011), [0.78, 0.74, 0.92], 0, 0, -1)
+            v(tip.clone().add(new V(0.004, 0.016, 0)), [1.65, 1.18, 1.57], 0, 0, -1)
+            indices.push(root, root + 1, root + 2, root, root + 1, root + 3, root, root + 2, root + 3)
+          }
+        }
+      }
+      return geo()
+    }
     const core = v(c, [1, 1, 1], 0.181, 0.821, 2)
     for (let j = 0; j <= 12; j++) {
       const a = (j * tau) / 12,
@@ -203,7 +269,7 @@ function branches(rng, slender) {
 
 export async function meadow(scene, w, u, budget) {
   if (!w.fields.length) return
-  const rng = random(129),
+  const rng = random(129 + w.index * 851),
     [W, H] = pack(w.faces),
     patches = []
   const mat = new T.ShaderMaterial({
@@ -217,9 +283,6 @@ export async function meadow(scene, w, u, budget) {
     varying vec3 tint,tex;varying float depth;
     void main(){
       vec3 world=(instanceMatrix*vec4(position,1.)).xyz;
-      // Sparse joints carry single blades. Only the deeper turf has a dense underlayer.
-      if(level<3.5 && detail.z>.5 && detail.z<1.5 && length(instanceMatrix[0].xyz)<.71)
-        world.y=-.024;
       float height=world.y;
       float wave=sin(time*1.35+world.z*1.9+world.x)*.55+sin(time*2.7+world.x*3.2)*.23;
       world.x+=min(detail.z<2.5?.081:.051,height*height*.3)*wave*(level>4.5?1.:.22);
@@ -229,7 +292,8 @@ export async function meadow(scene, w, u, budget) {
       if(detail.z>2.5){
         occlusion*=.42+.68*smoothstep(.57,3.8,height);
         light=mix(light,vec3(.59,.57,.49),.43*smoothstep(.2,2.,height));
-      }else if(detail.z<.5)hue=vec3(.85,.89,.73);
+      }else if(abs(detail.z)<.5)hue=vec3(.85,.89,.73);
+      if(detail.z<-.5)occlusion*=1.24;
       tint=color*hue*(light*light*4.+vec3(.063,.075,.066))*occlusion;
       tint*=.91+.09*sin(16.*world.x+5.*world.z+wave*.3);
       tex=detail;
@@ -260,15 +324,29 @@ export async function meadow(scene, w, u, budget) {
       gl_FragColor=vec4(haze(col,depth),1.);
     }`,
   })
-  const geo = [tuft(rng, false), tuft(rng, true)],
+  const c = new T.Color()
+  const geo = [0, 1, 2].map((species) => tuft(rng, species, w.index)),
     o = new T.Object3D()
   for (const field of w.fields) {
     await budget()
+    const barriers =
+      w.index === 3
+        ? w.blocks.filter(
+            (b) => Math.abs(b.x - field.x) < b.w + S / 2 && Math.abs(b.z - field.z) < b.l + S / 2,
+          )
+        : []
     const patch = { field, meshes: [] }
+    patch.bounds = new T.Box3(
+      new V(field.x - 3.75, -0.08, field.z - 3.75),
+      new V(field.x + 3.75, 1.25, field.z + 3.75),
+    )
     patches.push(patch)
-    for (const flora of [0, 1]) {
-      const count = flora ? 244 : 1225,
-        g = geo[flora].clone()
+    for (const flora of [0, 1, 2]) {
+      const count = flora === 0 ? 1225 : (flora === 1 ? [98, 217, 236] : [53, 116, 124])[w.index - 3],
+        g = new T.BufferGeometry()
+      // Only the root lighting varies between bays. Share all the blade and petal data.
+      g.setIndex(geo[flora].index)
+      for (const [key, attr] of Object.entries(geo[flora].attributes)) g.setAttribute(key, attr)
       const mesh = new T.InstancedMesh(g, mat, count)
       const roots = new Float32Array(count * 2),
         face = w.faces[field.floor]
@@ -282,38 +360,55 @@ export async function meadow(scene, w, u, budget) {
         const wx = x + field.x,
           wz = z + field.z,
           lush = growth(wx, wz)
-        const large = Math.sin(wx * 1.72 + wz * 0.49) * Math.cos(wz * 1.13 + wx * 0.7)
-        let density = 1
-        if (w.index === 3) {
-          // A few runners escape the main mat along the damp 40 cm tile joints.
-          const joint = Math.min(
-            Math.abs(wx - Math.round(wx / 0.4) * 0.4),
-            Math.abs(wz - Math.round(wz / 0.4) * 0.4),
-          )
-          density = T.MathUtils.smoothstep(lush + rng() * 0.53, -0.15, 1.22)
-          if (!flora && joint < 0.024 && lush > -1.12) density = Math.max(density, 0.21 + 0.21 * rng())
-        }
-        if (w.entry && wz > w.entry.z - 0.68 && Math.abs(wx - w.entry.x) < 1.48) continue
-        if (density < (flora ? 0.49 : 0.064) || rng() > density + 0.12) continue
-        if (w.index === 5 && Math.abs(wx - w.ex) < 1.32 && wz < w.bottom + 0.57) continue
-        if (w.index === 3 && w.blocks.some((b) => Math.abs(wx - b.x) < b.w && Math.abs(wz - b.z) < b.l))
+        // Continuous, overlapping swathes in world space, never a per-room mask.
+        const zone =
+          Math.sin(wx * 0.53 + wz * 0.31 + w.index) * 0.68 +
+          Math.sin(wz * 0.86 + Math.cos(wx * 0.54) * 1.75) * 0.43
+        const meadow = Math.sin(wx * 1.72 + wz * 0.49) * Math.cos(wz * 1.13 + wx * 0.7)
+        const moisture = T.MathUtils.smoothstep(lush * 0.48 + zone * 0.6, -1.34, 1.46)
+        if (
+          flora &&
+          rng() > (flora === 2 ? 0.55 - 0.29 * zone + 0.27 * meadow : 0.72 + 0.25 * zone + 0.2 * meadow)
+        )
           continue
-        const k = (0.74 + 0.68 * rng() + 0.19 * large) * (1.01 + 0.105 * lush) * (0.21 + 0.79 * density)
-        o.position.set(wx, -0.013, wz)
-        o.rotation.set(0, 6.28 * rng(), 0)
-        const spread = flora ? 1 : 0.105 + 1.025 * density
+        if (w.entry && wz > w.entry.z - 0.68 && Math.abs(wx - w.entry.x) < 1.48) continue
+        if (w.index === 5 && Math.abs(wx - w.ex) < 1.32 && wz < w.bottom + 0.57) continue
+        if (barriers.length && barriers.some((b) => Math.abs(wx - b.x) < b.w && Math.abs(wz - b.z) < b.l))
+          continue
+        const height = [0.55, 0.84, 1.05][w.index - 3]
+        const k = (0.66 + 0.54 * rng()) * (0.73 + 0.56 * moisture + 0.15 * meadow) * height
+        o.position.set(wx, -0.01, wz)
+        o.rotation.set(0, tau * rng(), 0)
+        const spread = 0.84 + 0.45 * rng()
         o.scale.set(spread, k, spread)
         if (flora) {
-          o.rotation.z = (rng() - 0.5) * 0.51
-          o.scale.multiplyScalar(0.47 + rng() * 0.52)
+          o.rotation.z = (rng() - 0.5) * 0.49
+          const scale = (0.57 + rng() * 0.44) * (w.index === 3 ? 0.79 : 1)
+          o.scale.set(scale, (0.48 + k * 0.59) * scale, scale)
         }
         o.updateMatrix()
         mesh.setMatrixAt(i, o.matrix)
-        const c = new T.Color(0.7 + rng() * 0.35, 0.7 + rng() * 0.35, 0.62 + rng() * 0.42)
-        if (flora && large + rng() * 0.24 < 0.18) c.setRGB(1, 0.76, 0.045)
-        if (flora && large < -0.47) c.setRGB(0.91, 0.065, 0.016)
-        if (flora && large > 0.67) c.setRGB(0.42, 0.35, 1.02)
-        if (!flora && large < -0.33) c.multiply(new T.Color(1.26, 0.87, 1.19))
+        const blend = zone * 0.65 + meadow * 0.65 + (rng() - 0.5) * 0.49
+        if (!flora) {
+          // Mown, cool grass below, mixed broad leaves in the gallery and
+          // sun-bleached tips in the open maze.
+          const warmth = [0.09, 0.24, 0.46][w.index - 3] + 0.28 * blend
+          c.setRGB(
+            0.54 + 0.5 * warmth + 0.18 * rng(),
+            0.69 + 0.23 * moisture + 0.16 * rng(),
+            0.64 - 0.16 * warmth + 0.25 * rng(),
+          )
+        } else if (flora === 1) {
+          if (w.index === 3) c.setRGB(0.95, 0.91, 0.67)
+          else if (blend < -0.22) c.setRGB(1, 0.66, 0.053)
+          else if (w.index === 4 && blend > 0.37) c.setRGB(1, 0.47, 0.45)
+          else c.setRGB(1, 0.98, 0.85)
+        } else if (w.index === 5) {
+          c.setRGB(0.94, 0.029 + 0.174 * Math.max(0, blend + 0.34), 0.015)
+        } else {
+          c.setRGB(w.index === 3 ? 0.32 : 0.54, 0.26 + 0.16 * rng(), 1.08)
+        }
+        c.multiplyScalar(0.72 + 0.42 * rng())
         mesh.setColorAt(i, c)
         roots[i * 2] = (face.x + a * face.w) / W
         roots[i * 2 + 1] = (face.y + b * face.h) / H
@@ -326,11 +421,13 @@ export async function meadow(scene, w, u, budget) {
       }
       mesh.count = i
       g.setAttribute('rootUv', new T.InstancedBufferAttribute(roots, 2))
-      mesh.computeBoundingSphere()
+      // Roots never leave their bay. Bound the wind and the tallest blossoms once.
+      mesh.boundingSphere = new T.Sphere(new V(field.x, 0.52, field.z), 5.24)
       patch.meshes.push(mesh)
       scene.add(mesh)
     }
   }
+  for (const g of geo) g.dispose()
   // Trees only grow under the gallery skylights.
   for (const species of [0, 1]) {
     const shrubs = []
@@ -374,12 +471,13 @@ export async function meadow(scene, w, u, budget) {
       tree.setMatrixAt(0, o.matrix)
       tree.setColorAt(0, new T.Color(0.75 + rng() * 0.44, 1, 0.81))
       scene.add(tree)
+      patches.push({ field: s.field, meshes: [tree] })
     }
     g.dispose()
   }
-  return (visible) => {
-    for (const { field, meshes } of patches) {
-      const on = visible.has(field.id)
+  return (visible, frustum) => {
+    for (const { field, meshes, bounds } of patches) {
+      const on = visible.has(field.id) && (!bounds || frustum.intersectsBox(bounds))
       for (const mesh of meshes) mesh.visible = on
     }
   }

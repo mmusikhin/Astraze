@@ -44,9 +44,6 @@ export class Acoustics {
     this.send = gain(c, room, 0.45)
     room.connect(this.master)
     this.fx.connect(this.send)
-    const noise = (this.noise = c.createBuffer(1, c.sampleRate * 2, c.sampleRate))
-    const data = noise.getChannelData(0)
-    for (let j = 0; j < data.length; j++) data[j] = rand()
     for (const name of ['steps', 'pool', 'sun', 'grass', 'garden', 'tile']) this.fetch(name)
     c.resume()
   }
@@ -125,25 +122,6 @@ export class Acoustics {
     s.start(t)
     s.stop(t + duration + 0.01)
   }
-  friction(hz, vol, duration, delay = 0) {
-    if (!this.ctx) return
-    const c = this.ctx,
-      t = c.currentTime + delay
-    const source = c.createBufferSource()
-    source.buffer = this.noise
-    const eq = c.createBiquadFilter()
-    eq.type = 'bandpass'
-    eq.frequency.value = hz
-    eq.Q.value = 1.5
-    const env = gain(c, this.fx, 0)
-    env.gain.setValueAtTime(0, t)
-    env.gain.linearRampToValueAtTime(vol, t + 0.014)
-    env.gain.exponentialRampToValueAtTime(0.0001, t + duration)
-    source.connect(eq)
-    eq.connect(env)
-    source.start(t, Math.random() * 0.15)
-    source.stop(t + duration)
-  }
   step(type) {
     if (!this.ctx) return
     const c = this.ctx,
@@ -165,36 +143,5 @@ export class Acoustics {
       s.stop(t + duration)
     }
     if (!dry) this.tone(138 + rand() * 22, water ? 0.049 : 0.08, 0.14, 0.032, 53)
-  }
-  action(index, i, ok, open) {
-    if (index === 2) {
-      this.friction(1470, 0.32, 0.13)
-      this.tone(94, 0.108, 0.2, 0.04, 48)
-      this.friction(290, 0.46, 1.8, 0.14)
-      this.tone(49, 0.078, 2.4, 0.15, 113)
-      this.friction(670, 0.14, 1.5, 0.46)
-    } else if (index === 0) {
-      for (let j = 0; j < 5; j++) {
-        this.friction(860, 0.14, 0.24, j * 0.13)
-        this.tone(440 - j * 34, 0.031, 0.18, j * 0.13, 204)
-      }
-      this.friction(230, 0.29, 1.7)
-    } else {
-      this.friction(1520, 0.23, 0.13)
-      this.tone(ok ? 685 : 240, 0.071, 0.32, 0.052, ok ? 672 : 157)
-    }
-    if (open) {
-      this.friction(236, 0.47, 1.56, 0.25)
-      this.tone(83, 0.097, 1.34, 0.32, 51)
-      this.friction(810, 0.23, 0.24, 1.27)
-    }
-  }
-  cue(p, g) {
-    const x = g.x - p.x,
-      z = g.z - p.z,
-      dist = Math.hypot(x, z)
-    const pan = (x * Math.cos(p.yaw) - z * Math.sin(p.yaw)) / (dist + 0.01)
-    this.tone(783, 0.032, 0.91, 0, 761, pan)
-    this.tone(1566, 0.018, 0.65, 0.09, 1549, pan)
   }
 }

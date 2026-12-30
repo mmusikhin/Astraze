@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { makeWorld, STEP, N } from '../src/world.js'
 import { S } from '../src/layout.js'
-import { act, clear, cross, spawn, tick, waterline, floorAt } from '../src/play.js'
+import { cross, spawn, tick, waterline, floorAt } from '../src/play.js'
 import { roomIndex, visibleRooms } from '../src/visibility.js'
 
 test('Culled batches keep shared indices and skip uploads for identical visibility', () => {
@@ -40,8 +40,6 @@ test('All stair landings map both ways at the same eye height above a dry tread'
       z: a.landing + 0.042,
       ground: a.base + N * STEP,
       y: a.base + N * STEP + 1.59,
-      open: 1,
-      done: p.done.map(() => true),
     })
     let event
     for (let i = 0; i < 40 && !event; i++) event = tick(a, p, move, 1 / 60, 0)
@@ -60,19 +58,34 @@ test('All stair landings map both ways at the same eye height above a dry tread'
   }
 })
 
-test('Independent pump controls drain in every order, no repeated activations', () => {
-  const w = makeWorld(2)
-  for (const order of ['012', '021', '102', '120', '201', '210']) {
-    const p = spawn(w)
-    for (const k of order) {
-      const start = waterline(w, p)
-      assert.ok(act(w, p, +k))
-      assert.equal(act(w, p, +k), '')
-      assert.ok(start > waterline(w, p))
-    }
-    assert.ok(clear(w, p))
-    assert.equal(waterline(w, p), 0)
+test('Old completed saves cannot drain the basins or reinstate gates', () => {
+  for (const [index, depth] of [0.54, 0.38, 0.19].entries()) {
+    const w = makeWorld(index)
+    const p = spawn(w, { done: [true, true, true], turns: [4, 4, 4], open: 1, elapsed: 73 })
+    assert.equal(p.elapsed, 73)
+    assert.equal(waterline(w), depth)
+    assert.ok(!('done' in p || 'open' in p || 'turns' in p))
   }
+})
+
+test('Each garden junction caps only the exposed sides of the common 28 cm corner', () => {
+  const w = makeWorld(5)
+  let i = w.join
+  for (const { x, z, arms } of w.corners) {
+    const cap = w.faces[i++]
+    assert.equal(cap.n[1], 1)
+    for (const [px, y, pz] of cap.p) {
+      assert.equal(y, w.f.height)
+      assert.ok(Math.abs(Math.abs(px - x) - 0.14) < 1e-6 && Math.abs(Math.abs(pz - z) - 0.14) < 1e-6)
+    }
+    for (let d = 0; d < 4; d++) {
+      if (arms.has(d)) continue
+      const side = w.faces[i++]
+      for (const [px, , pz] of side.p)
+        assert.ok(Math.abs((px - x) * side.n[0] + (pz - z) * side.n[2] - 0.14) < 1e-6)
+    }
+  }
+  assert.equal(i, w.tail)
 })
 
 test('No tiny paired fins remain on open-air garden turns', () => {

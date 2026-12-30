@@ -2,7 +2,7 @@ import * as T from 'three'
 import { architecture, noiseMap, skyDome, sharedGLSL } from './surface.js'
 import { decorate } from './props.js'
 import { materials, asset } from './materials.js'
-import { cross, exitLight, waterline } from './play.js'
+import { cross, exitLight } from './play.js'
 import { slot } from './world.js'
 import { visibleRooms } from './visibility.js'
 import { meadow } from './plants.js'
@@ -116,6 +116,9 @@ vec3 pool(vec3 color,vec2 uv){
     if(age<0. || age>1.55)continue;
     vec2 fw=stride[i].xy,side=vec2(-fw.y,fw.x);
     vec2 offset=q-r.xy;
+    // The wake is exponentially small beyond the expanding front.
+    float extent=.68+age*1.25;
+    if(dot(offset,offset)>extent*extent)continue;
     vec2 at=vec2(dot(side,offset),dot(fw,offset));
     at+=.026*wave+.018*(textureLod(grain,offset*.74+age*.12,0.).gb-.5);
     float radius=.09+age*1.14;
@@ -155,7 +158,9 @@ vec3 pool(vec3 color,vec2 uv){
   float nearRing=1.-smoothstep(.48,.84,rimDist);
   vec2 mr=vec2(uv.x,1.-uv.y)+delta*(1.-nearRing*.88);
   vec3 reflection=texture2D(refl,clamp(mr,vec2(.003),vec2(.997))).rgb;
-  vec2 refractUV=uv+delta*.41+vec2(0.,-.021/(1.+.1*t));
+  // Shorten the refracted ray at solid edges so it cannot sample under a wall.
+  float contact=smoothstep(.0,.085+.014*t,depth-t);
+  vec2 refractUV=uv+contact*(delta*.41+vec2(0.,-.021/(1.+.1*t)));
   if(depthAt(refractUV)<t)refractUV=uv;
   vec3 floorCol=texture2D(frame,refractUV).rgb;
   float len=max(0.,min(depth-t,water/max(.01,facing)));
@@ -171,7 +176,8 @@ vec3 pool(vec3 color,vec2 uv){
     surface+=vec3(.11,.18,.17)*(1.-smoothstep(.002,.012,abs(contact-.112)));
     surface+=reflection*(1.-smoothstep(.078,.158,contact))*.17;
   }
-  return mix(surface,vec3(.62,.85,.85)*(.32+length(surface)),clamp(foam,0.,.78));
+  surface=mix(surface,vec3(.62,.85,.85)*(.32+length(surface)),clamp(foam,0.,.78));
+  return mix(color*vec3(.72,.79,.78),surface,contact);
 }
 vec3 film(vec3 x){
   // Shoulder compression retains colour separation above middle grey.
@@ -216,8 +222,15 @@ void main(){
     vec3 ray=(rayMatrix*vec4(uv*2.-1.,1.,1.)).xyz-eye/farZ;
     float t=(passage.z-eye.z)/ray.z;
     vec2 at=eye.xy+t*ray.xy-passage.xy;
-    if(ray.z*passage.w<0. && t>=0. && t<z+.003 && abs(at.x)<1.382 && at.y>=-.002 && at.y<2.945)
-      c=texture2D(upstairs,uv).rgb;
+    // At a jamb a bilinear sample can straddle the lower-resolution preview
+    // and its clear colour. Keep its footprint inside the real opening.
+    vec2 dx=vec2(dFdx(at.x),dFdy(at.x)),dy=vec2(dFdx(at.y),dFdy(at.y));
+    if(ray.z*passage.w<0. && t>=0. && t<z+.003 && abs(at.x)<1.38 && at.y>=0. && at.y<2.94){
+      vec2 margin=min(vec2(.048),1.46*(abs(dx)+abs(dy)));
+      vec2 correction=clamp(at,vec2(-1.38,0.)+margin,vec2(1.38,2.94)-margin)-at;
+      vec2 shift=dx*(correction.x/max(1.e-10,dot(dx,dx)))+dy*(correction.y/max(1.e-10,dot(dy,dy)));
+      c=texture2D(upstairs,uv+pixel*shift).rgb;
+    }
   }
   gl_FragColor=vec4(mix(c,vec3(1.),smoothstep(.15,1.,dazzle)),1.);
 }`
@@ -243,7 +256,7 @@ export class View {
     this.frustum = new T.Frustum()
     this.proj = new T.Matrix4()
     this.doorway = new T.Box3()
-    this.cam = new T.PerspectiveCamera(69, 1, 0.04, 70)
+    this.cam = new T.PerspectiveCamera(69, 1, 0.074, 70)
     this.refCam = this.cam.clone()
     this.screen = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1)
     this.loader = new T.TextureLoader()
@@ -377,7 +390,6 @@ export class View {
     this.disposeScene()
     const scene = (this.scene = new T.Scene())
     this.world = world
-    this.entered = false
     const u = this.u
     u.baked.value = light
     probe.flipY = false
@@ -413,7 +425,7 @@ export class View {
         [0.74, 0.81, 1.01],
       ][index],
     )
-    u.exposure.value = [1.01, 0.91, 1.06, 1.12, 1, 0.82][index]
+    u.exposure.value = [1.01, 0.91, 1.06, 1.02, 1, 0.82][index]
     u.rings.value.forEach((v) => v.set(0, 0, -10, 0))
     scene.background = u.mist.value
     // Reject covered tile and plaster fragments before the expensive material shader.
@@ -433,7 +445,7 @@ export class View {
     shell.renderOrder = -1
     scene.add(depth, shell)
     if (f.water) scene.add(droplets(u))
-    if (index >= 2 && index !== 3) scene.add(skyDome(u))
+    if (index === 0 || (index >= 2 && index !== 3)) scene.add(skyDome(u))
     await budget()
     this.animation = await decorate(scene, world, u, budget)
     this.plants = await meadow(scene, world, u, budget)
@@ -480,6 +492,9 @@ export class View {
       })
       const visible = meshes.map((o) => o.visible)
       const culled = meshes.map((o) => o.frustumCulled)
+      // Warm the buffers without transforming several million grass vertices.
+      const counts = meshes.map((o) => o.count)
+      for (const o of meshes) if (o.isInstancedMesh) o.count = 1
       const camera = this.cam
       this.main.scissorTest = true
       this.main.scissor.set(0, 0, 1, 1)
@@ -502,6 +517,7 @@ export class View {
       meshes.forEach((mesh, i) => {
         mesh.visible = visible[i]
         mesh.frustumCulled = culled[i]
+        if (mesh.isInstancedMesh) mesh.count = counts[i]
       })
     }
   }
@@ -527,6 +543,11 @@ export class View {
     u.passage.value.w = 0
     u.upstairs.value = null
     const visible = visibleRooms(world, cam.position)
+    cam.updateMatrixWorld()
+    if (next?.ready || this.plants)
+      this.frustum.setFromProjectionMatrix(
+        this.proj.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse),
+      )
     if (next?.ready) {
       const back = next.w.index < world.index
       const [cx, cy, cz, sign] = back
@@ -534,10 +555,6 @@ export class View {
         : [world.ex, world.base + 2.56, world.landing, 1]
       // Check the whole opening, even at grazing angles. Never recurse into another portal.
       const distance = sign * (z - cz)
-      cam.updateMatrixWorld()
-      this.frustum.setFromProjectionMatrix(
-        this.proj.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse),
-      )
       this.doorway.min.set(cx - 1.383, cy, cz - 0.05)
       this.doorway.max.set(cx + 1.383, cy + 2.95, cz + 0.05)
       if (
@@ -549,9 +566,6 @@ export class View {
           {
             ...player,
             ...cross(world, next.w, player),
-            done: next.p.done,
-            turns: next.p.turns,
-            open: next.p.open,
           },
           t,
           dt,
@@ -567,18 +581,9 @@ export class View {
       cam.rotation.y += Math.sin(t * 0.12) * 0.026
       cam.position.y += Math.sin(t * 0.41) * 0.009
     }
-    cam.updateMatrixWorld()
+    if (menu) cam.updateMatrixWorld()
     u.rayMatrix.value.multiplyMatrices(cam.matrixWorld, cam.projectionMatrixInverse)
     u.time.value = t
-    if (world.f.water) {
-      const target = waterline(world, player)
-      u.water.value = preview || !this.entered ? target : T.MathUtils.damp(u.water.value, target, 1.35, dt)
-      this.entered = true
-    }
-    if (world.index === 3) {
-      const power = 0.73 + Number(player.done[0]) * 0.19 + Number(player.done[1]) * 0.24
-      u.exposure.value = T.MathUtils.damp(u.exposure.value, power, 4, dt)
-    }
     const speed = Math.hypot(player.dx, player.dz) || 0.0001
     u.gait.value.set(
       player.dx / speed,
@@ -589,7 +594,7 @@ export class View {
     u.buoy.value.set(-90, -90)
     this.select(visible)
     this.animation(player, t, dt, visible)
-    this.plants?.(visible)
+    this.plants?.(visible, this.frustum)
     r.info.reset()
     if (u.water.value > 0.01) {
       rc.position.set(cam.position.x, 2 * u.water.value - cam.position.y, cam.position.z)

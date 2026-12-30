@@ -20,7 +20,7 @@ struct V {
 };
 struct Face {
   V corner[4],normal,albedo;
-  float x,y,w,h;
+  float x,y,w,h,opening[4];
   int pix(int i,int j)const;
   V uv(float a,float b)const{
     return (corner[0]*(1-a)+corner[1]*a)*(1-b)+(corner[3]*(1-a)+corner[2]*a)*b;
@@ -150,6 +150,17 @@ int main(int argc,char** argv){
       for(int j=0;j<f.h;j++)for(int i=0;i<f.w;i++){
         int id=f.pix(i,j);RNG rng{unsigned(id+1)*357721u+unsigned(pass)*291715u};
         V p=f.uv((i+.5f)/f.w,(j+.5f)/f.h)+n*.012f, value={};
+        // The floor chart spans the grid edge, 14 cm beyond the visible
+        // wall. Sample the inner contact surface there rather than open sky.
+        // Leave the full chart intact at actual passageways.
+        if(f.opening[0]>=0){
+          V lo=f.corner[0],hi=f.corner[2],m=(lo+hi)*.5f;
+          float dx=fabsf(p.x-m.x),dz=fabsf(p.z-m.z);
+          if(dx>=f.opening[0])p.z=max(p.z,lo.z+.163f);
+          if(dz>=f.opening[1])p.x=min(p.x,hi.x-.163f);
+          if(dx>=f.opening[2])p.z=min(p.z,hi.z-.163f);
+          if(dz>=f.opening[3])p.x=max(p.x,lo.x+.163f);
+        }
         if(!pass){
           for(int l:nearLights){
             auto &a=lights[l];V to=a.c-p;float d2=to.dot(to);
