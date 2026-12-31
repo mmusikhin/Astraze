@@ -1,4 +1,5 @@
 import { View } from './render.js'
+import { neutralLook, updateLook } from './look.js'
 import { Acoustics } from './audio.js'
 import { makeWorld } from './world.js'
 import { floors, point, route, S } from './layout.js'
@@ -24,13 +25,18 @@ const write = (k, v) => {
     /* Storage is optional. */
   }
 }
-const prefs = {
+const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
+const defaults = {
   volume: 0.7,
   sense: 1,
-  motion: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 1,
+  smoothing: reduced ? 0 : 0.65,
+  motion: reduced ? 0 : 1,
   quality: 'high',
-  ...read(configKey),
 }
+const stored = read(configKey)
+const prefs = { ...defaults, ...stored }
+// Honour players who switched off all camera motion before it had two controls.
+if (prefs.motion === 0 && stored?.smoothing == null) prefs.smoothing = 0
 let save = read(savedKey)
 if (!floors[save?.index] || !Number.isFinite(save.x) || !Number.isFinite(save.z)) save = null
 let w,
@@ -67,6 +73,7 @@ function remember() {
 }
 function setMode(to) {
   keys.clear()
+  if (p) p.look = neutralLook(p)
   if (mode === 'play' && to === 'pause') remember()
   mode = to
   const playing = to === 'play' || to === 'climb'
@@ -86,18 +93,42 @@ function setMode(to) {
   sound.paused = !playing
   sound.mix()
 }
-function sensitivities() {
-  for (const id of ['volume', 'motion', 'sense', 'quality']) {
-    el(id).value = prefs[id]
-    el(id).oninput = () => {
-      prefs[id] = id === 'quality' ? el(id).value : Number(el(id).value)
-      write(configKey, prefs)
+function showSlider(input) {
+  const { id, min, max, valueAsNumber: value } = input
+  prefs[id] = value
+  const text = id === 'sense' ? value.toFixed(2) + '×' : Math.round(value * 100) + '%'
+  document.querySelector('output[for="' + id + '"]').value = text
+  input.setAttribute('aria-valuetext', text)
+  input.style.setProperty('--fill', ((value - min) / (max - min)) * 100 + '%')
+}
+function showSettings() {
+  for (const input of document.querySelectorAll('#options input')) {
+    input.value = Number.isFinite(prefs[input.id]) ? prefs[input.id] : defaults[input.id]
+    showSlider(input)
+  }
+  if (!['low', 'high', 'auto'].includes(prefs.quality)) prefs.quality = defaults.quality
+  el('quality').value = prefs.quality
+  sound.volume = prefs.volume
+  sound.mix()
+}
+el('options').oninput = ({ target }) => {
+  if (target.id === 'quality') {
+    prefs.quality = target.value
+    resize()
+  } else {
+    showSlider(target)
+    if (target.id === 'volume') {
       sound.volume = prefs.volume
       sound.mix()
-      if (id === 'quality') resize()
     }
   }
-  sound.volume = prefs.volume
+  write(configKey, prefs)
+}
+el('defaults').onclick = () => {
+  Object.assign(prefs, defaults)
+  showSettings()
+  resize()
+  write(configKey, prefs)
 }
 function autoLabel() {
   const s = view.scale
@@ -334,6 +365,7 @@ async function climb(back = false) {
     nod,
     inertia,
     sprintLens: p.sprintLens,
+    look: p.look,
     step,
     yaw,
     pitch,
@@ -379,7 +411,7 @@ function hint() {
 document.addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.altKey || e.metaKey) return
   if (e.code === 'Escape') {
-    if (mode === 'options') setMode(returnTo)
+    if (mode === 'options') closeSettings()
     else if (mode === 'confirm') setMode('home')
     else pause()
     return
@@ -410,12 +442,18 @@ el('full').onclick = async () => {
   }
 }
 if (!document.fullscreenEnabled) el('full').hidden = true
+function closeSettings() {
+  setMode(returnTo)
+  document.querySelector('#' + returnTo + ' .settings').focus({ preventScroll: true })
+}
 for (const button of document.querySelectorAll('.settings'))
-  button.onclick = () => {
+  button.onclick = (event) => {
     returnTo = mode
     setMode('options')
+    el('options').scrollTop = 0
+    if (!event.detail) el('volume').focus({ preventScroll: true })
   }
-el('back').onclick = () => setMode(returnTo)
+el('back').onclick = closeSettings
 for (const button of document.querySelectorAll('button')) {
   button.addEventListener('pointerenter', () => sound.tone(637, 0.014, 0.078))
   button.addEventListener('click', () => {
@@ -468,12 +506,12 @@ function frame(now) {
     stageFloor()
   adapt(elapsed)
   const count = Math.ceil(dt * 90)
-  for (let j = 0; j < count; j++) {
-    const crossing = tick(w, p, keys, dt / count, prefs.motion, footfall)
-    if (crossing) {
-      climb(crossing === 'back').catch(error)
-      return
-    }
+  let crossing
+  for (let j = 0; j < count && !crossing; j++) crossing = tick(w, p, keys, dt / count, prefs.motion, footfall)
+  updateLook(p, dt, prefs.smoothing)
+  if (crossing) {
+    climb(crossing === 'back').catch(error)
+    return
   }
   if (w.index === 5) {
     const inside = p.z < w.bottom - 0.24
@@ -499,7 +537,7 @@ function frame(now) {
 }
 async function init() {
   view = new View(canvas)
-  sensitivities()
+  showSettings()
   resize()
   await home()
   if (import.meta.env.DEV && new URLSearchParams(location.search).has('qa')) {

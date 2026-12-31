@@ -171,7 +171,11 @@ vec3 pool(vec3 color,vec2 uv){
   vec3 trans=exp(-len*vec3(1.7,.58,.49));
   vec3 scatter=level<.5?vec3(.001,.036,.034):vec3(.018,.19,.24);
   vec3 body=floorCol*trans+scatter*(1.-trans)*(.26+min(1.,length(floorCol)));
-  body+=vec3(.06,.18,.19)*rip;
+  // A crest scatters the available light. Leave reflected lamps to Fresnel.
+  float incident=dot(body,vec3(.2126,.7152,.0722));
+  vec3 froth=mix(body,vec3(incident),.73)*2.65;
+  body*=1.+.26*min(1.,rip);
+  body=mix(body,froth,min(.66,foam*.85));
   vec3 surface=mix(body,reflection,F)+reflection*.057;
   if(nearRing>0.){
     float contact=abs(rimDist-.355);
@@ -180,7 +184,6 @@ vec3 pool(vec3 color,vec2 uv){
     surface+=vec3(.11,.18,.17)*(1.-smoothstep(.002,.012,abs(contact-.112)));
     surface+=reflection*(1.-smoothstep(.078,.158,contact))*.17;
   }
-  surface=mix(surface,vec3(.62,.85,.85)*(.32+length(surface)),clamp(foam,0.,.78));
   return mix(color*vec3(.72,.79,.78),surface,contact);
 }
 vec3 film(vec3 x){
@@ -540,14 +543,20 @@ export class View {
     const { renderer: r, cam, refCam: rc, world, scene, u } = this
     if (!world) return
     const { x, z, y, yaw, pitch, roll } = player
-    const sway = menu ? 0 : player.sway || 0
-    cam.position.set(x + Math.cos(yaw) * sway, y, z - Math.sin(yaw) * sway)
+    const look = menu ? null : player.look
+    const sway = menu ? 0 : (player.sway || 0) + (look?.side || 0)
+    cam.position.set(x + Math.cos(yaw) * sway, y + (look?.lift || 0), z - Math.sin(yaw) * sway)
     const fov = 69 + (menu ? 0 : (player.sprintLens || 0) * 2.45)
     if (Math.abs(cam.fov - fov) > 0.001) {
       cam.fov = fov
       cam.updateProjectionMatrix()
     }
-    cam.rotation.set(pitch + (menu ? 0 : player.nod || 0), yaw, roll, 'YXZ')
+    cam.rotation.set(
+      pitch + (menu ? 0 : player.nod || 0) + (look?.tilt.offset || 0),
+      yaw + (look?.pan.offset || 0),
+      roll + (look?.bank || 0),
+      'YXZ',
+    )
     u.dazzle.value = exitLight(world, player)
     u.passage.value.w = 0
     u.upstairs.value = null
@@ -639,6 +648,12 @@ function droplets(uniforms) {
       uniforms,
       transparent: true,
       depthWrite: false,
+      // Scatter a fraction of the scene colour at the drop, even in deep shadow.
+      blending: T.CustomBlending,
+      blendSrc: T.DstColorFactor,
+      blendDst: T.OneFactor,
+      blendSrcAlpha: T.ZeroFactor,
+      blendDstAlpha: T.OneFactor,
       vertexShader: `
     uniform vec4 rings[5],stride[5];uniform float time,water,mirror;
     varying float alpha;
@@ -655,7 +670,12 @@ function droplets(uniforms) {
       gl_PointSize=clamp((2.3+2.6*fract(a*2.))/(-v.z),1.,7.);
       alpha=smoothstep(0.,.04,h)*.47;
     }`,
-      fragmentShader: `varying float alpha;void main(){float d=length(gl_PointCoord-.5);gl_FragColor=vec4(.66,.95,1.,alpha*(1.-smoothstep(.23,.49,d)));}`,
+      fragmentShader: `
+    varying float alpha;
+    void main(){
+      float d=length(gl_PointCoord-.5);
+      gl_FragColor=vec4(vec3(alpha*1.8*(1.-smoothstep(.23,.49,d))),1.);
+    }`,
     }),
   )
   points.frustumCulled = false

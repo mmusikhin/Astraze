@@ -22,13 +22,37 @@
         <button class="settings">Settings</button>
       </nav>
     </section>
-    <section id="options" hidden>
-      <h2>Settings</h2>
-      <label>Volume<input type="range" id="volume" min="0" max="1" step=".01"></label>
-      <label>Sensitivity<input type="range" id="sense" min=".25" max="2.5" step=".05"></label>
-      <label>Camera motion<input type="range" id="motion" min="0" max="1" step=".05"></label>
-      <label>Quality<select id="quality"><option value="auto">Auto</option><option value="high" selected>High</option><option value="low">Performance</option></select></label>
-      <button id="back">Back</button>
+    <section id="options" aria-labelledby="settings-title" hidden>
+      <svg class="symbol" viewBox="0 0 124 48" aria-hidden="true"><use href="./star.svg#sigil"/></svg>
+      <h2 id="settings-title">Settings</h2>
+      <div class="setting">
+        <label for="volume">Master volume</label><output for="volume"></output>
+        <input type="range" id="volume" min="0" max="1" step=".01">
+      </div>
+      <div class="setting">
+        <label for="sense">Mouse sensitivity</label><output for="sense"></output>
+        <input type="range" id="sense" min=".25" max="2.5" step=".05">
+      </div>
+      <div class="setting">
+        <label for="smoothing">Look smoothing</label><output for="smoothing"></output>
+        <input type="range" id="smoothing" min="0" max="1" step=".05">
+      </div>
+      <div class="setting">
+        <label for="motion">Walking motion</label><output for="motion"></output>
+        <input type="range" id="motion" min="0" max="1" step=".05">
+      </div>
+      <div class="graphics">
+        <label for="quality">Graphics quality</label>
+        <select id="quality">
+          <option value="auto">Auto</option>
+          <option value="high" selected>High</option>
+          <option value="low">Performance</option>
+        </select>
+      </div>
+      <div class="actions">
+        <button id="back"><svg viewBox="0 0 24 16" aria-hidden="true"><path d="M23 8H2m7-7L2 8l7 7"/></svg>Back</button>
+        <button id="defaults">Reset defaults</button>
+      </div>
     </section>
     <section id="pause" hidden>
       <h2>Paused</h2>

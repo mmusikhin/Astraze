@@ -1,3 +1,4 @@
+import { neutralLook } from './look.js'
 import { S, point } from './layout.js'
 import { N, STEP, RUN } from './world.js'
 const clamp = (v, l, h) => Math.max(l, Math.min(v, h))
@@ -60,6 +61,7 @@ export function spawn(w, save) {
   }
   p.ground = floorAt(w, p)
   p.y = 1.59 + p.ground
+  p.look = neutralLook(p)
   return p
 }
 export function checkpoint(w, p) {

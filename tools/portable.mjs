@@ -16,7 +16,7 @@ data['./material/caustic.png'] = embed('material/caustic.png', 'image/png')
 if (!bundle.includes('ASTRAZE_ASSETS')) throw Error('Missing local asset resolver')
 const html = src
   .replace(/<link rel="icon"[^>]+>/, '<link rel="icon" href="' + embed('star.svg', 'image/svg+xml') + '">')
-  .replace(/<use href=".+?"\/>/, () => icon)
+  .replace(/<use href=".+?"\/>/g, () => icon.replace(' id="sigil"', ''))
   .replace(/<link rel="stylesheet".+?>/, () => '<style>' + css + '</style>')
   .replace(
     /<script type="module".+?<\/script>/,

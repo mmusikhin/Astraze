@@ -51,13 +51,38 @@ with sync_playwright() as pw:
         runs.push({distance:Math.hypot(p.x-x,p.z-z), peak:Math.max(...visible),
                    flashes:visible.filter(n=>n>1).length})
       }
-      return {shaft, runs, clearance, glError:gl.getError()}
+      // Match the same unlit corner and wave phase with and without a running foot.
+      // Read well below the horizon to exclude reflections of the light wells.
+      const runner = {...spawn(w), x:.12, z:26, yaw:Math.PI, pitch:-1.22, step:1.28}
+      const cols = Math.floor(width*.46), rows = Math.floor(height*.65)
+      function waterSample() {
+        view.draw(runner,4.14,0,false)
+        gl.readPixels(Math.floor((width-cols)/2),0,cols,rows,gl.RGBA,gl.UNSIGNED_BYTE,pixels)
+        const values = new Uint8Array(cols*rows)
+        for(let j=0; j<values.length; j++){
+          const k = 4*j
+          values[j] = pixels[k]*.2126 + pixels[k+1]*.7152 + pixels[k+2]*.0722
+        }
+        return values
+      }
+      const still = waterSample()
+      runner.dz = 2.4
+      view.u.time.value = 4
+      view.splash(runner.x-.135,runner.z+runner.dz*.18,0,runner.dz,1)
+      const moving = waterSample()
+      const changed = moving.filter((v,j)=>Math.abs(v-still[j])>5).length / moving.length
+      const bright = a => a.sort()[Math.floor(a.length*.999)]
+      const wake = {changed, still:bright(still), moving:bright(moving)}
+      return {shaft, runs, clearance, wake, glError:gl.getError()}
     }""")
     print(result)
     assert not errors, errors
     assert result['glError'] == 0
     assert result['clearance'] > 0.20
     assert result['shaft'] > 5000
+    wake = result['wake']
+    assert wake['changed'] > .02, wake
+    assert 0 < wake['still'] < wake['moving'] < wake['still'] * 1.65, wake
     for run in result['runs']:
         assert run['distance'] > 3.8, run
         assert run['flashes'] == 0, run
