@@ -21,8 +21,14 @@ def turn():
       const raw = p.yaw - initial
       await new Promise(resolve => requestAnimationFrame(resolve))
       const {cam,refCam} = view
-      return {raw, tail:cam.rotation.y-p.yaw, bank:cam.rotation.z,
-              mirrored:cam.rotation.y===refCam.rotation.y && cam.rotation.z===-refCam.rotation.z}
+      const sample = () => [cam.rotation.y-p.yaw, p.pitch-cam.rotation.x]
+      const result = {raw, tail:sample()[0], bank:cam.rotation.z, samples:[sample()],
+                      mirrored:cam.rotation.y===refCam.rotation.y && cam.rotation.z===-refCam.rotation.z}
+      while(p.look.pan.remaining && result.samples.length < 120) {
+        await new Promise(resolve => requestAnimationFrame(resolve))
+        result.samples.push(sample())
+      }
+      return result
     }""")
 
 
@@ -67,7 +73,10 @@ with sync_playwright() as pw:
     smooth = turn()
     print('Look with default settings', smooth)
     assert abs(smooth['raw'] + 64*.0021) < 1e-8
-    assert 0 < smooth['tail'] <= .00601 and -.0175 < smooth['bank'] < 0 and smooth['mirrored']
+    assert 0 < smooth['tail'] <= .01001 and -.0105 < smooth['bank'] < 0 and smooth['mirrored']
+    assert len(smooth['samples']) >= 3
+    for axis in zip(*smooth['samples']):
+        assert axis[-1] == 0 and all(a >= b >= 0 for a,b in zip(axis,axis[1:])), axis
     page.wait_for_function('inspection().view.cam.rotation.y === inspection().p.yaw && !inspection().p.look.bank')
     page.keyboard.press('Escape')
     page.click('#pause .settings')
@@ -78,6 +87,7 @@ with sync_playwright() as pw:
     direct = turn()
     print('Look at zero', direct)
     assert abs(direct['raw'] - smooth['raw']) < 1e-8 and direct['tail'] == direct['bank'] == 0
+    assert direct['samples'] == [[0, 0]]
     page.keyboard.press('Escape')
     page.wait_for_function("inspection().mode === 'pause'")
     page.evaluate("localStorage.setItem('astraze.preferences', JSON.stringify({motion:1,smoothing:.65,volume:.42}))")
