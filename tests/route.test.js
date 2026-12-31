@@ -75,5 +75,7 @@ test('Walls block diagonal movement', () => {
     p = spawn(w)
   for (let i = 0; i < 2000; i++) tick(w, p, new Set(['KeyS', 'KeyA', 'ShiftLeft']), 1 / 60, 1)
   assert.ok(p.z < 41.6 && p.x > 16)
-  assert.equal(p.roll !== 0, true)
+  const { x, z } = p
+  tick(w, p, new Set(['KeyS', 'KeyA', 'ShiftLeft']), 1 / 60, 1)
+  assert.ok(Math.hypot(p.x - x, p.z - z) < 1e-8)
 })

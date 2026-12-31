@@ -29,7 +29,6 @@ export function spawn(w, save) {
     y: 1.59,
     yaw: 0,
     pitch: -0.054,
-    roll: 0,
     dx: 0,
     dz: 0,
     step: 0,
@@ -176,7 +175,6 @@ export function tick(w, p, keys, dt, motion, step) {
   )
   p.sway = approach(p.sway, (Math.sin(phi - 0.38) * 0.029 * p.bob + 0.006 * side) * motion, 17, dt)
   p.y = 1.59 + p.ground + motion * (p.bob * lift + 0.0027 * Math.sin(p.elapsed * 1.76) * (1 - 0.7 * p.bob))
-  p.roll = approach(p.roll, motion * (-0.0046 * side + 0.0065 * Math.sin(phi - 0.55) * p.bob), 10, dt)
   if (w.entry && Math.abs(p.x - w.entry.x) < 1.4 && p.z > w.entry.z) return 'back'
   if (Math.abs(p.x - w.ex) < 1.4 && p.z < (w.index === 5 ? w.top : w.landing)) return 'exit'
 }

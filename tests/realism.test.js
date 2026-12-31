@@ -158,10 +158,10 @@ test('Motion settles at rest and the zero setting keeps mouse aim steady', () =>
   for (let i = 0; i < 52; i++) tick(w, p, sprint, 1 / 60, 1)
   assert.ok(p.sprintLens > 0.9 && p.sprintLens <= 1 && p.bob > 0.8)
   for (let i = 0; i < 160; i++) tick(w, p, new Set(), 1 / 60, 1)
-  for (const v of [p.sway, p.nod, p.roll, p.sprintLens]) assert.ok(Math.abs(v) < 0.00001)
+  for (const v of [p.sway, p.nod, p.sprintLens]) assert.ok(Math.abs(v) < 0.00001)
   const q = spawn(w)
   for (let i = 0; i < 60; i++) tick(w, q, sprint, 1 / 60, 0)
-  assert.deepEqual([q.sway, q.nod, q.roll, q.y, q.sprintLens], [0, 0, 0, 1.59, 0])
+  assert.deepEqual([q.sway, q.nod, q.y, q.sprintLens], [0, 0, 1.59, 0])
 })
 test('The final passage is enclosed, can be retraced and ends deep inside the light', () => {
   const w = makeWorld(5),

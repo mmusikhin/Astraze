@@ -240,12 +240,7 @@ canvas.addEventListener('webglcontextrestored', () => location.reload())
 
 function renderScene() {
   if (mode === 'home' || mode === 'confirm' || (mode === 'options' && returnTo === 'home')) {
-    view.draw(
-      { ...p, x: 19.92, z: 40.55, y: 1.55, yaw: 0.406, pitch: -0.065, roll: 0 },
-      worldTime,
-      1 / 60,
-      true,
-    )
+    view.draw({ ...p, x: 19.92, z: 40.55, y: 1.55, yaw: 0.406, pitch: -0.065 }, worldTime, 1 / 60, true)
   } else view.draw(p, worldTime, 1 / 60, false, adjacent())
 }
 async function load(index, snapshot = null) {
@@ -361,14 +356,13 @@ async function climb(back = false) {
   }
   remember()
   const old = { w, p, view, ready: true, promise: Promise.resolve() }
-  const { dx, dz, bob, sway, roll, nod, inertia, step, yaw, pitch, distance, elapsed } = p
+  const { dx, dz, bob, sway, nod, inertia, step, yaw, pitch, distance, elapsed } = p
   Object.assign(n.p, {
     ...cross(w, n.w, p),
     dx,
     dz,
     bob,
     sway,
-    roll,
     nod,
     inertia,
     sprintLens: p.sprintLens,

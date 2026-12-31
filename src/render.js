@@ -542,10 +542,10 @@ export class View {
   draw(player, t, dt, menu, next = null, preview = false) {
     const { renderer: r, cam, refCam: rc, world, scene, u } = this
     if (!world) return
-    const { x, z, y, yaw, pitch, roll } = player
+    const { x, z, y, yaw, pitch } = player
     const look = menu ? null : player.look
-    const sway = menu ? 0 : (player.sway || 0) + (look?.side || 0)
-    cam.position.set(x + Math.cos(yaw) * sway, y + (look?.lift || 0), z - Math.sin(yaw) * sway)
+    const sway = menu ? 0 : player.sway || 0
+    cam.position.set(x + Math.cos(yaw) * sway, y, z - Math.sin(yaw) * sway)
     const fov = 69 + (menu ? 0 : (player.sprintLens || 0) * 2.45)
     if (Math.abs(cam.fov - fov) > 0.001) {
       cam.fov = fov
@@ -554,7 +554,7 @@ export class View {
     cam.rotation.set(
       pitch + (menu ? 0 : player.nod || 0) + (look?.tilt.offset || 0),
       yaw + (look?.pan.offset || 0),
-      roll + (look?.bank || 0),
+      0,
       'YXZ',
     )
     u.dazzle.value = exitLight(world, player)

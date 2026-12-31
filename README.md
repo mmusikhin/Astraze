@@ -18,7 +18,7 @@ Use a WebGL 2 browser with hardware acceleration, a keyboard and a mouse. Select
 | H | Briefly show the next direction |
 | Esc | Pause and release the pointer |
 
-Open [Settings](docs/settings.jpg) from the start or pause menu. **Look smoothing** lets the camera finish a small fraction of your turn after the mouse stops. It settles on the exact angle you aimed at in 135 ms. Set it to 0% for direct mouse look. **Walking motion** controls head bob, sway and the change in field of view when running. Both default to **100%**. If your system requests reduced motion, both start at zero. **Reset defaults** leaves your saved run untouched.
+Open [Settings](docs/settings.jpg) from the start or pause menu. **Look smoothing** eases into a turn and slows to a stop within 135 ms of releasing the mouse. The horizon stays level even during a sprint. Set it to 0% for direct mouse look. **Walking motion** controls head bob, sway and the change in field of view when running. Both default to **100%**. If your system requests reduced motion, both start at zero. **Reset defaults** leaves your saved run untouched.
 
 Graphics quality starts on **High**. **Auto** displays the active tier and resolution scale. Each slider shows its current value. Use the arrow keys to make small adjustments.
 

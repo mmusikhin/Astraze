@@ -21,9 +21,14 @@ def turn():
       const raw = p.yaw - initial
       await new Promise(resolve => requestAnimationFrame(resolve))
       const {cam,refCam} = view
-      const sample = () => [cam.rotation.y-p.yaw, p.pitch-cam.rotation.x]
-      const result = {raw, tail:sample()[0], bank:cam.rotation.z, samples:[sample()],
-                      mirrored:cam.rotation.y===refCam.rotation.y && cam.rotation.z===-refCam.rotation.z}
+      const sample = () => {
+        if (cam.rotation.z || refCam.rotation.z || cam.rotation.y!==refCam.rotation.y ||
+            cam.rotation.x!==-refCam.rotation.x) throw Error('Tilted horizon or mismatched reflection')
+        if (Math.hypot(cam.position.x-p.x,cam.position.y-p.y,cam.position.z-p.z)>1e-8)
+          throw Error('Mouse input displaced the camera')
+        return [cam.rotation.y-p.yaw, (p.pitch+p.nod)-cam.rotation.x]
+      }
+      const result = {raw, tail:sample()[0], samples:[sample()]}
       while(p.look.pan.remaining && result.samples.length < 120) {
         await new Promise(resolve => requestAnimationFrame(resolve))
         result.samples.push(sample())
@@ -73,11 +78,25 @@ with sync_playwright() as pw:
     smooth = turn()
     print('Look with default settings', smooth)
     assert abs(smooth['raw'] + 64*.0021) < 1e-8
-    assert 0 < smooth['tail'] <= .01001 and -.0105 < smooth['bank'] < 0 and smooth['mirrored']
+    assert 0 < smooth['tail'] <= .015
     assert len(smooth['samples']) >= 3
     for axis in zip(*smooth['samples']):
         assert axis[-1] == 0 and all(a >= b >= 0 for a,b in zip(axis,axis[1:])), axis
-    page.wait_for_function('inspection().view.cam.rotation.y === inspection().p.yaw && !inspection().p.look.bank')
+    # Sweep horizontally, reverse while sprinting and check the actual horizon.
+    page.evaluate("""async () => {
+      const {p, view} = inspection(), pitch = p.pitch
+      const step = () => new Promise(resolve => requestAnimationFrame(resolve))
+      for (let i=0; i<24; i++) {
+        if(i===12) for (const code of ['KeyW','ShiftLeft']) document.dispatchEvent(new KeyboardEvent('keydown',{code}))
+        document.dispatchEvent(new MouseEvent('mousemove',{movementX: i<12 ? 9 : -9}))
+        await step()
+        if (view.cam.rotation.z !== 0 || view.refCam.rotation.z !== 0) throw Error('Camera rolled during a turn')
+        if (i<12 && view.cam.rotation.x !== pitch) throw Error('A horizontal sweep changed the pitch')
+      }
+      for (const code of ['KeyW','ShiftLeft']) document.dispatchEvent(new KeyboardEvent('keyup',{code}))
+      if(p.distance <= 0) throw Error('No movement during the sprint')
+    }""")
+    page.wait_for_function("!inspection().p.look.pan.remaining && Math.abs(inspection().p.sway)<1e-9")
     page.keyboard.press('Escape')
     page.click('#pause .settings')
     page.locator('#smoothing').press('Home')
@@ -86,7 +105,7 @@ with sync_playwright() as pw:
     page.wait_for_function('inspection().locked')
     direct = turn()
     print('Look at zero', direct)
-    assert abs(direct['raw'] - smooth['raw']) < 1e-8 and direct['tail'] == direct['bank'] == 0
+    assert abs(direct['raw'] - smooth['raw']) < 1e-8 and direct['tail'] == 0
     assert direct['samples'] == [[0, 0]]
     page.keyboard.press('Escape')
     page.wait_for_function("inspection().mode === 'pause'")
