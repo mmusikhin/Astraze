@@ -4,7 +4,7 @@
 
 A first-person escape game for desktop browsers. Wade through a submerged building, follow the occasional hand-painted arrow and find a way up through six floors. Near the roof, wildflowers grow where the water used to be.
 
-[Open the hosted game](https://astraze.tiledpearl256.chatgpt.site/) · Owner access on ChatGPT Sites
+[Play ASTRAZE](https://astraze.tiledpearl256.chatgpt.site/) in a desktop browser. Anyone with the link can play without signing in.
 
 ## Play
 
