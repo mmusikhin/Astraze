@@ -34,11 +34,11 @@ with sync_playwright() as pw:
     page.on('console', lambda m: errors.append(m.text[:600]) if m.type == 'error' else None)
     page.goto('http://127.0.0.1:5173/?qa')
     enter_settings()
-    default = ['70%', '1.00×', '65%', '100%']
+    default = ['70%', '1.00×', '100%', '100%']
     assert values() == default, values()
     for control, key in [('volume','Home'), ('sense','ArrowRight'), ('smoothing','ArrowLeft'), ('motion','Home')]:
         page.locator('#' + control).press(key)
-    changed = ['0%', '1.05×', '60%', '0%']
+    changed = ['0%', '1.05×', '95%', '0%']
     assert values() == changed, values()
     assert page.locator('#options input').evaluate_all(
         'inputs => inputs.map(input => input.getAttribute("aria-valuetext"))') == changed
@@ -67,7 +67,7 @@ with sync_playwright() as pw:
     smooth = turn()
     print('Look with default settings', smooth)
     assert abs(smooth['raw'] + 64*.0021) < 1e-8
-    assert 0 < smooth['tail'] <= .0072 and -.011 < smooth['bank'] < 0 and smooth['mirrored']
+    assert 0 < smooth['tail'] <= .00601 and -.0175 < smooth['bank'] < 0 and smooth['mirrored']
     page.wait_for_function('inspection().view.cam.rotation.y === inspection().p.yaw && !inspection().p.look.bank')
     page.keyboard.press('Escape')
     page.click('#pause .settings')
@@ -80,6 +80,15 @@ with sync_playwright() as pw:
     assert abs(direct['raw'] - smooth['raw']) < 1e-8 and direct['tail'] == direct['bank'] == 0
     page.keyboard.press('Escape')
     page.wait_for_function("inspection().mode === 'pause'")
+    page.evaluate("localStorage.setItem('astraze.preferences', JSON.stringify({motion:1,smoothing:.65,volume:.42}))")
+    page.reload()
+    enter_settings()
+    assert values() == ['42%', '1.00\u00d7', '100%', '100%']
+    for _ in range(7):
+        page.locator('#smoothing').press('ArrowLeft')
+    page.reload()
+    enter_settings()
+    assert values()[2:] == ['65%', '100%']
     page.evaluate("localStorage.setItem('astraze.preferences', JSON.stringify({motion:0,volume:.45,sense:1.2}))")
     page.reload()
     enter_settings()

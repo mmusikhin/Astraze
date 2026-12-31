@@ -18,7 +18,7 @@ Use a WebGL 2 browser with hardware acceleration, a keyboard and a mouse. Select
 | H | Briefly show the next direction |
 | Esc | Pause and release the pointer |
 
-Open [Settings](docs/settings.jpg) from the start or pause menu. **Look smoothing** softens turns and adds a slight lean. The default is 65%. Set it to 0% for direct mouse look. **Walking motion** controls head bob, sway and the change in field of view when running. Both start at zero if your system requests reduced motion. **Reset defaults** leaves your saved run untouched.
+Open [Settings](docs/settings.jpg) from the start or pause menu. **Look smoothing** softens turns with a slight lean and head movement. Set it to 0% for direct mouse look. **Walking motion** controls head bob, sway and the change in field of view when running. Both default to **100%**. If your system requests reduced motion, both start at zero. **Reset defaults** leaves your saved run untouched.
 
 Graphics quality starts on **High**. **Auto** displays the active tier and resolution scale. Each slider shows its current value. Use the arrow keys to make small adjustments.
 

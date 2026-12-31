@@ -4,7 +4,7 @@ import { neutralLook, updateLook } from '../src/look.js'
 import { checkpoint, spawn, tick } from '../src/play.js'
 import { makeWorld } from '../src/world.js'
 
-function move(p, yaw, pitch, dt, amount = 0.65) {
+function move(p, yaw, pitch, dt, amount = 1) {
   p.yaw += yaw
   p.pitch += pitch
   updateLook(p, dt, amount)
@@ -18,8 +18,8 @@ test('Look responds in the same frame and settles on the exact input angle', () 
     const p = spawn(w)
     const dt = 1 / fps
     const l = move(p, -0.02, 0.008, dt)
-    assert.ok(l.pan.offset > 0 && l.pan.offset < 0.006)
-    assert.ok(l.tilt.offset < 0 && l.tilt.offset > -0.0024)
+    assert.ok(l.pan.offset > 0 && l.pan.offset <= 0.02 * 0.28)
+    assert.ok(l.tilt.offset < 0 && l.tilt.offset >= -0.008 * 0.28)
     assert.ok(l.bank < 0 && l.side < 0 && l.lift > 0)
     const save = checkpoint(w, p)
     assert.equal(save.yaw, -0.02)
@@ -52,12 +52,28 @@ test('A constant pan, reversal and stop match at 30, 60 and 144 Hz', () => {
   }
 })
 
+test('Full smoothing gives a visible lean without slowing a change of direction', () => {
+  for (const fps of [30, 60, 120, 144, 240]) {
+    const p = spawn(w)
+    const dt = 1 / fps
+    for (let i = 0; i < fps / 3; i++) move(p, -1.5 * dt, 0, dt)
+    // A normal pan should lean by about half a degree and travel about 13 mm.
+    assert.ok(p.look.bank < -0.008 && p.look.bank > -0.01)
+    assert.ok(p.look.side < -0.012 && p.look.side > -0.014)
+    const before = p.yaw + p.look.pan.offset
+    move(p, 1.5 * dt, 0, dt)
+    assert.ok(p.yaw + p.look.pan.offset > before)
+    for (let i = 0; i < Math.ceil(0.05 * fps); i++) move(p, 0, 0, dt)
+    assert.ok(Math.abs(p.look.pan.offset) < 0.00027)
+  }
+})
+
 test('Flicks stay bounded, zero is immediate and arrow turns leave travel unchanged', () => {
   const p = spawn(w)
   for (const dt of [0.0001, 0.016, 0.1]) {
     const l = move(p, -Math.PI, 1.47 - p.pitch, dt, 1)
-    assert.ok(Math.abs(l.pan.offset) <= 0.011 && Math.abs(l.tilt.offset) <= 0.011)
-    assert.ok(Math.abs(l.bank) < 0.002 && Math.abs(l.lift) < 0.013)
+    assert.ok(Math.abs(l.pan.offset) <= 0.006 && Math.abs(l.tilt.offset) <= 0.006)
+    assert.ok(Math.abs(l.bank) < 0.002 && Math.abs(l.lift) < 0.015)
     move(p, 0, 0, dt, 0)
     assert.deepEqual(p.look, neutralLook(p))
   }

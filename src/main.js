@@ -27,14 +27,21 @@ const write = (k, v) => {
 }
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
 const defaults = {
+  schema: 2,
   volume: 0.7,
   sense: 1,
-  smoothing: reduced ? 0 : 0.65,
+  smoothing: reduced ? 0 : 1,
   motion: reduced ? 0 : 1,
   quality: 'high',
 }
 const stored = read(configKey)
 const prefs = { ...defaults, ...stored }
+// 1.6 saved both defaults whenever even an unrelated control changed.
+// Only upgrade the old pair. A subsequent choice of 65% must survive a reload.
+if (stored && stored.schema == null && stored.smoothing === 0.65 && stored.motion === 1 && !reduced) {
+  prefs.smoothing = defaults.smoothing
+  write(configKey, prefs)
+}
 // Honour players who switched off all camera motion before it had two controls.
 if (prefs.motion === 0 && stored?.smoothing == null) prefs.smoothing = 0
 let save = read(savedKey)
