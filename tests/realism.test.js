@@ -151,6 +151,54 @@ test('A direct swim ring impact remains bounded across refresh rates', () => {
   }
   assert.ok(Math.max(...ends) - Math.min(...ends) < 0.06)
 })
+test('Stride motion follows the supporting foot and increases from wading to running', () => {
+  function measure(world, sprint, motion, hz) {
+    const p = spawn(world)
+    const keys = new Set(sprint ? ['KeyW', 'ShiftLeft'] : ['KeyW'])
+    const side = [], lift = [], nod = [], contacts = []
+    for (let i = 0; i < 2 * hz; i++) {
+      tick(world, p, keys, 1 / hz, motion, (surface) => contacts.push([surface, i]))
+      if (i < hz * 0.4) continue
+      side.push(p.sway)
+      lift.push(p.y - p.ground)
+      nod.push(p.nod)
+      const foot = Math.floor(p.step)
+      if (motion && Math.abs(p.step - foot - 0.5) < 0.07)
+        assert.equal(Math.sign(p.sway), foot % 2 ? 1 : -1)
+    }
+    const span = (values) => Math.max(...values) - Math.min(...values)
+    return { span: [span(side), span(lift), span(nod)], contacts, save: checkpoint(world, p) }
+  }
+  const pool = makeWorld(0), dry = makeWorld(4)
+  for (const hz of [90, 120, 144, 240]) {
+    for (const sprint of [false, true]) {
+      const wet = measure(pool, sprint, 1, hz)
+      const full = measure(dry, sprint, 1, hz)
+      const half = measure(dry, sprint, 0.5, hz)
+      const off = measure(dry, sprint, 0, hz)
+      assert.deepEqual(full.save, off.save)
+      assert.deepEqual(full.contacts, off.contacts)
+      assert.deepEqual(off.span, [0, 0, 0])
+      for (let i = 0; i < 3; i++) {
+        assert.ok(wet.span[i] < full.span[i])
+        assert.ok(Math.abs(half.span[i] * 2 - full.span[i]) < 1e-8)
+      }
+      const [side, height, pitch] = wet.span
+      assert.ok(sprint ? side > 0.09 && height > 0.085 : side > 0.05 && height > 0.045)
+      assert.ok(pitch > (sprint ? 0.014 : 0.009))
+      assert.ok(full.span[0] < 0.14 && full.span[1] < 0.13 && full.span[2] < 0.025)
+    }
+  }
+})
+
+test('Disabling gait during a sprint clears the whole pose on the next tick', () => {
+  const w = makeWorld(0), p = spawn(w)
+  const keys = new Set(['KeyW', 'ShiftLeft'])
+  for (let i = 0; i < 90; i++) tick(w, p, keys, 1 / 120, 1)
+  tick(w, p, keys, 1 / 120, 0)
+  assert.deepEqual([p.bob, p.sway, p.nod, p.y, p.sprintLens], [0, 0, 0, 1.59, 0])
+})
+
 test('Motion settles at rest and the zero setting keeps mouse aim steady', () => {
   const w = makeWorld(0),
     p = spawn(w)

@@ -544,8 +544,9 @@ export class View {
     if (!world) return
     const { x, z, y, yaw, pitch } = player
     const look = menu ? null : player.look
+    const heading = yaw + (look?.pan.offset || 0)
     const sway = menu ? 0 : player.sway || 0
-    cam.position.set(x + Math.cos(yaw) * sway, y, z - Math.sin(yaw) * sway)
+    cam.position.set(x + Math.cos(heading) * sway, y, z - Math.sin(heading) * sway)
     const fov = 69 + (menu ? 0 : (player.sprintLens || 0) * 2.45)
     if (Math.abs(cam.fov - fov) > 0.001) {
       cam.fov = fov
@@ -553,7 +554,7 @@ export class View {
     }
     cam.rotation.set(
       pitch + (menu ? 0 : player.nod || 0) + (look?.tilt.offset || 0),
-      yaw + (look?.pan.offset || 0),
+      heading,
       0,
       'YXZ',
     )

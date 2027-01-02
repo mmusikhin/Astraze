@@ -156,25 +156,30 @@ export function tick(w, p, keys, dt, motion, step) {
   p.step += travel / (stairs ? 0.635 : 0.79 + 0.15 * clamp((pace - 1.8) * 0.83, 0, 1) - depth * 0.12)
   if (Math.floor(last) !== Math.floor(p.step)) step?.(underfoot(w, p, level))
   p.ground = approach(p.ground, floorAt(w, p), stairs ? 15 : 19, dt)
-  // Two support phases per stride. The head settles shortly after each heel strike.
+  // Two support phases per stride. The same contacts drive footsteps and the camera.
   const phi = p.step * Math.PI,
     contact = phi * 2 - 0.48
   const rush = clamp((pace / (1 - 0.32 * depth) - 1.9) / 1.18, 0, 1)
-  p.sprintLens = approach(p.sprintLens, rush * motion, rush > p.sprintLens ? 4.1 : 7.8, dt)
-  const lift = -0.023 * Math.cos(contact) - 0.0044 * Math.cos(2 * contact) + 0.0025 * Math.sin(phi)
-  p.bob = approach(p.bob, Math.min(1.46, pace / 1.74) * (1 - depth * 0.35), pace > 0.15 ? 11 : 14, dt)
   const longitudinal = -((p.x - a) * sn + (p.z - b) * cs) / dt
   p.inertia = approach(p.inertia, longitudinal, 6.6, dt)
-  p.nod = approach(
-    p.nod,
-    ((longitudinal - p.inertia) * -0.0063 +
-      (Math.sin(contact) * 0.0047 - Math.cos(contact * 2) * 0.0007) * p.bob) *
-      motion,
-    13,
-    dt,
-  )
-  p.sway = approach(p.sway, (Math.sin(phi - 0.38) * 0.029 * p.bob + 0.006 * side) * motion, 17, dt)
-  p.y = 1.59 + p.ground + motion * (p.bob * lift + 0.0027 * Math.sin(p.elapsed * 1.76) * (1 - 0.7 * p.bob))
+  if (motion > 0) {
+    p.sprintLens = approach(p.sprintLens, rush * motion, rush * motion > p.sprintLens ? 4.1 : 7.8, dt)
+    const stride = Math.min(1.46, pace / 1.74) * (1 - depth * 0.35) * (1 + 0.12 * rush)
+    p.bob = approach(p.bob, stride, pace > 0.15 ? 11 : 14, dt)
+    // Sink just after contact, then rise more gradually as the leg extends.
+    const lift = -0.034 * Math.cos(contact) - 0.006 * Math.cos(2 * contact) + 0.003 * Math.sin(phi)
+    const breath = 0.0027 * Math.sin(p.elapsed * 1.76) * Math.max(0, 1 - 0.7 * p.bob)
+    p.y = 1.59 + p.ground + motion * (p.bob * lift + breath)
+    const nod = Math.sin(contact) * 0.0084 - Math.cos(contact * 2) * 0.0012
+    p.nod = approach(p.nod, (p.bob * nod - (longitudinal - p.inertia) * 0.0075) * motion, 15, dt)
+    // The first stance is over the left foot. Lead the lateral spring slightly
+    // so the eye crosses the centre line as weight transfers to the next foot.
+    const shift = -0.044 * Math.sin(phi + 0.36) * p.bob + 0.007 * side
+    p.sway = approach(p.sway, shift * motion, 17, dt)
+  } else {
+    p.bob = p.sway = p.nod = p.sprintLens = 0
+    p.y = 1.59 + p.ground
+  }
   if (w.entry && Math.abs(p.x - w.entry.x) < 1.4 && p.z > w.entry.z) return 'back'
   if (Math.abs(p.x - w.ex) < 1.4 && p.z < (w.index === 5 ? w.top : w.landing)) return 'exit'
 }

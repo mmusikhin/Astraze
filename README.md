@@ -18,7 +18,9 @@ Use a WebGL 2 browser with hardware acceleration, a keyboard and a mouse. Select
 | H | Briefly show the next direction |
 | Esc | Pause and release the pointer |
 
-Open [Settings](docs/settings.jpg) from the start or pause menu. **Look smoothing** eases into a turn and slows to a stop within 135 ms of releasing the mouse. The horizon stays level even during a sprint. Set it to 0% for direct mouse look. **Walking motion** controls head bob, sway and the change in field of view when running. Both default to **100%**. If your system requests reduced motion, both start at zero. **Reset defaults** leaves your saved run untouched.
+Open [Settings](docs/settings.jpg) from the start or pause menu. **Look smoothing** eases into a turn, even during a fast mouse sweep. When you stop moving the mouse, the camera slows to a stop at the exact angle you aimed for. At 100% this takes up to 135 ms. The horizon stays level. Set it to 0% for direct mouse look.
+
+**Walking motion** controls the rise and fall of each step, the sideways shift between feet and a slight change in field of view when running. The motion is stronger when running and softer in water. Set it to 0% for a steady view. Both controls default to **100%** unless your system requests reduced motion, in which case both start at zero. **Reset defaults** leaves your saved run untouched.
 
 Graphics quality starts on **High**. **Auto** displays the active tier and resolution scale. Each slider shows its current value. Use the arrow keys to make small adjustments.
 
@@ -91,7 +93,7 @@ The second command rebuilds only the second and fifth floors. Run `node tools/ca
 
 The Node tests check directed passages, matching doorway widths, collision boundaries, direction signs, stair routes, legacy saves, wall joints, atlas dimensions, skylight geometry and stable plant placement. The optional browser run uses Python with Playwright and its Chromium installation. With Vite running on port 5173, run `python tests/journey.py` from the project root. It accelerates the game clock and drives the real movement and camera handlers. It crosses each staircase in both directions. It is unsuitable for performance measurement. Run `python tests/revisit.py` to check a legacy save, lights with the camera still, saving after a descent, resuming on the stairs and backing away from the final light.
 
-Run `python tests/settings.py` to check the controls, keyboard focus, persistence, reduced motion and pointer-locked turns. The Node tests compare the camera response across frame rates.
+Run `python tests/settings.py` to check the controls, keyboard focus, persistence, reduced motion and pointer-locked turns. The Node tests compare turn speed and stopping behaviour across frame rates and check how the camera moves with each step.
 
 Run `python tests/reflections.py` to check two short sprints through the cistern for white flashes along the waterline. It also checks the skylight, the clearance above the submerged return pipe and the brightness of a running footstep in shadow.
 

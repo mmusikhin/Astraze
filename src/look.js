@@ -1,53 +1,55 @@
-// Movement and saves use the raw aim. Only the displayed yaw and pitch ease.
-const responseTime = 0.027
-const stopTime = 5 * responseTime
-const maxOffset = 0.015
+// Only the view follows the mouse gradually. Travel and saves use the raw angles.
+const maxWindow = 0.135
 
 function axis(angle) {
   return { angle, offset: 0, remaining: 0 }
 }
 
 export function neutralLook({ yaw, pitch }) {
-  return { pan: axis(yaw), tilt: axis(pitch) }
+  return { pan: axis(yaw), tilt: axis(pitch), samples: [] }
 }
 
-function follow(a, angle, dt, weight, response) {
-  const delta = angle - a.angle
-  a.angle = angle
-  if (delta) {
-    // At constant input the view accelerates towards the mouse speed. Limit
-    // how much of a reverse input can be spent catching up to the old target.
-    const change = (a.offset + delta * weight) * response
-    const reversing = a.offset * delta > 0
-    a.offset -= reversing && Math.abs(change) > Math.abs(delta) * 0.6 ? delta * 0.6 : change
-    a.remaining = stopTime
-  } else if (a.remaining) {
-    // Match the filter's initial release speed, then reach zero speed and the
-    // exact input angle at a fixed deadline, including on uneven frames.
-    const left = Math.max(0, a.remaining - dt)
-    a.offset = left ? a.offset * (left / a.remaining) ** 5 : 0
-    a.remaining = left
-  }
+// Spread each input over time with the unit-area velocity curve
+// 2(1 + 2t)(1 - t)^2. Its remaining fraction is (1 - t)^3(1 + t).
+// Integrate that fraction over the actual interval between frames so that
+// one long frame and two shorter ones give the same view at constant speed.
+function area(t) {
+  if (t >= 1) return 0
+  return (1 - t) ** 4 * (0.3 + 0.2 * t)
 }
 
-// Integrate once per frame before rendering either the scene or its reflection.
 export function updateLook(p, dt, strength) {
-  const { pan, tilt } = p.look
   if (!(dt > 0)) return
-  if (!strength) {
-    pan.angle = p.yaw
-    tilt.angle = p.pitch
-    pan.offset = tilt.offset = pan.remaining = tilt.remaining = 0
+  const { pan, tilt, samples } = p.look
+  const dx = p.yaw - pan.angle
+  const dy = p.pitch - tilt.angle
+  pan.angle = p.yaw
+  tilt.angle = p.pitch
+  pan.offset = tilt.offset = pan.remaining = tilt.remaining = 0
+  const duration = maxWindow * strength
+  if (!(duration > 0)) {
+    samples.length = 0
     return
   }
 
-  // Share one gain between axes so a diagonal gesture stays straight. Gently
-  // bound the angle reserved for smoothing so fast flicks stay responsive.
-  const distance = Math.hypot(p.yaw - pan.angle, p.pitch - tilt.angle)
-  const speed = distance / dt
-  const reserve = maxOffset * Math.tanh((speed * responseTime * 0.84) / maxOffset)
-  const weight = distance ? (strength * reserve) / distance : 0
-  const response = -Math.expm1(-dt / responseTime)
-  follow(pan, p.yaw, dt, weight, response)
-  follow(tilt, p.pitch, dt, weight, response)
+  // Reuse expired samples on sustained turns. At 60 Hz a full sweep needs
+  // only nine entries, shared by yaw and pitch so diagonals stay straight.
+  let free
+  while (samples.length && samples[0].age + dt >= duration) free = samples.shift()
+  for (const sample of samples) sample.age += dt
+  if (dx || dy) {
+    const sample = free || {}
+    sample.x = dx
+    sample.y = dy
+    sample.age = 0
+    sample.span = dt
+    samples.push(sample)
+  }
+  for (const { x, y, age, span } of samples) {
+    const weight = (duration / span) * (area(age / duration) - area((age + span) / duration))
+    pan.offset -= x * weight
+    tilt.offset -= y * weight
+    if (x) pan.remaining = duration - age
+    if (y) tilt.remaining = duration - age
+  }
 }

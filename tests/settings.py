@@ -37,6 +37,42 @@ def turn():
     }""")
 
 
+def locked_sweep():
+    # Playwright moves the browser pointer. Sample the camera actually rendered
+    # on each animation frame, without stepping time or calling updateLook.
+    page.evaluate("""() => {
+      const {p, view}=inspection()
+      const trace = window.sweep = {start:p.yaw, counts:0, frames:[]}
+      const input = e => { if (e.isTrusted) trace.counts += e.movementX }
+      const sample = () => {
+        trace.frames.push([p.yaw, view.cam.rotation.y, view.refCam.rotation.y])
+        trace.id = requestAnimationFrame(sample)
+      }
+      trace.stop = () => {
+        document.removeEventListener('mousemove',input)
+        cancelAnimationFrame(trace.id)
+        return {start:trace.start, counts:trace.counts, frames:trace.frames}
+      }
+      document.addEventListener('mousemove',input)
+      trace.id = requestAnimationFrame(sample)
+    }""")
+    page.mouse.move(870, 360, steps=22)
+    page.wait_for_function('sweep.counts > 0 && !inspection().p.look.pan.remaining')
+    page.evaluate('() => new Promise(resolve=>requestAnimationFrame(resolve))')
+    data = page.evaluate('sweep.stop()')
+    start = data['start']
+    frames = [(raw, cam) for raw, cam, mirror in data['frames'] if raw != start]
+    assert len(frames) >= 5 and all(cam == mirror for _, cam, mirror in data['frames'])
+    first = (frames[0][1] - start) / (frames[0][0] - start)
+    assert 0 < first < .71, first
+    target = start - data['counts'] * .0021
+    assert abs(frames[-1][1] - target) < 1e-8
+    tail = [cam for raw, cam in frames if abs(raw - target) < 1e-8]
+    assert len(tail) >= 2 and tail[0] > tail[-1]
+    assert all(a >= b - 1e-10 for a, b in zip(tail, tail[1:])), tail
+    print('Locked sweep', data['counts'], 'counts, first frame', round(first, 3), 'release', len(tail), 'frames')
+
+
 with sync_playwright() as pw:
     browser = pw.chromium.launch(headless=True, channel='chromium', args=['--ignore-gpu-blocklist'])
     page = browser.new_page(viewport={'width': 1366, 'height': 768}, reduced_motion='no-preference')
@@ -78,10 +114,13 @@ with sync_playwright() as pw:
     smooth = turn()
     print('Look with default settings', smooth)
     assert abs(smooth['raw'] + 64*.0021) < 1e-8
-    assert 0 < smooth['tail'] <= .015
+    # The first render shows part of the sweep instead of applying almost
+    # all of a large mouse delta at once. Allow a 100 ms slow frame.
+    assert 0.30 < smooth['tail'] / abs(smooth['raw']) < 1
     assert len(smooth['samples']) >= 3
     for axis in zip(*smooth['samples']):
         assert axis[-1] == 0 and all(a >= b >= 0 for a,b in zip(axis,axis[1:])), axis
+    locked_sweep()
     # Sweep horizontally, reverse while sprinting and check the actual horizon.
     page.evaluate("""async () => {
       const {p, view} = inspection(), pitch = p.pitch

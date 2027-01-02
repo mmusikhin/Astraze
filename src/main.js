@@ -311,7 +311,7 @@ function adjacent() {
   if (!w.entry) return nextFloor
   if (p.z > w.entry.z - 6) return previousFloor
   if (p.z < w.bottom + 6) return nextFloor
-  return Math.cos(p.yaw) < 0 ? previousFloor : nextFloor
+  return Math.cos(p.yaw + p.look.pan.offset) < 0 ? previousFloor : nextFloor
 }
 function stageFloor(back = false) {
   const index = w.index + (back ? -1 : 1)
